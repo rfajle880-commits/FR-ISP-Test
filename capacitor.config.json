@@ -1,0 +1,10 @@
+{
+  "appId": "com.fr.isptest",
+  "appName": "FR ISP Test",
+  "webDir": "frontend",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

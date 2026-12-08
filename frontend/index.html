@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b6b4f" />
+  <title>FR ISP Test</title>
+  <link rel="icon" href="./assets/FRISPTest.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-wrap">
+          <img src="./assets/FRISPTest.png" alt="FR ISP Test logo" class="logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+          <div class="logo-fallback" style="display:none;">FR</div>
+        </div>
+        <div class="brand-text">
+          <div class="brand-kicker">অন-ডিমান্ড নেটওয়ার্ক ডায়াগনস্টিক</div>
+          <h1>FR ISP Test</h1>
+          <p class="brand-sub">ISP • Router • ONU • Local Line • Bandwidth</p>
+        </div>
+      </div>
+      <div class="status-pill" id="apiStatusPill">
+        <span class="dot" id="apiDot"></span>
+        <span id="apiStatusText">API: চেক হয়নি</span>
+      </div>
+    </header>
+
+    <section class="hero card">
+      <div class="hero-left">
+        <p class="eyebrow">হালকা • দ্রুত • অন-ডিমান্ড</p>
+        <h2>যেটা দরকার, শুধু সেটাই টেস্ট করুন</h2>
+        <p class="hero-desc">
+          এই অ্যাপ স্টার্ট হওয়ার সময় কোনো অটো স্ক্যান চালায় না। আপনি যে বাটনে ক্লিক করবেন, শুধু সেই নির্দিষ্ট টেস্টের রিকোয়েস্টই যাবে।
+          ফলাফলে <span class="tag measured">Measured</span> এবং <span class="tag heuristic">Heuristic</span> আলাদা করে দেখানো হবে।
+        </p>
+        <div class="hero-meta">
+          <div class="meta-chip"><span class="meta-label">Gateway</span><span class="meta-value" id="metaGateway">—</span></div>
+          <div class="meta-chip"><span class="meta-label">ISP (সংকেত)</span><span class="meta-value" id="metaIsp">—</span></div>
+          <div class="meta-chip"><span class="meta-label">সর্বশেষ টেস্ট</span><span class="meta-value" id="metaLast">—</span></div>
+        </div>
+      </div>
+      <div class="hero-right">
+        <div class="gauge-card">
+          <div class="gauge-label">শেষ ডাউনলোড স্পিড</div>
+          <div class="gauge-value"><span id="gaugeDownload">0.00</span><small>Mbps</small></div>
+          <div class="gauge-grid">
+            <div class="gauge-mini"><span>Upload</span><strong id="gaugeUpload">0.00</strong><small>Mbps</small></div>
+            <div class="gauge-mini"><span>Ping</span><strong id="gaugePing">—</strong><small>ms</small></div>
+            <div class="gauge-mini"><span>Jitter</span><strong id="gaugeJitter">—</strong><small>ms</small></div>
+            <div class="gauge-mini"><span>Bufferbloat</span><strong id="gaugeBloat">—</strong><small></small></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="actions-grid">
+      <button class="action-card" id="btnNewSetup" data-action="new-setup">
+        <div class="action-icon">01</div>
+        <div class="action-body">
+          <div class="action-title">New Setup</div>
+          <div class="action-desc">শুধু বেসলাইন: গেটওয়ে, রাউটার পরিচিতি, ISP সংকেত, ইন্টারফেস।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card" id="btnDynamicSetup" data-action="dynamic-setup">
+        <div class="action-icon">02</div>
+        <div class="action-body">
+          <div class="action-title">Dynamic Setup</div>
+          <div class="action-desc">লাইভ অবস্থা: গেটওয়ে/এক্সটার্নাল latency + ব্যান্ডউইথ চাপ স্ন্যাপশট।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card accent" id="btnSpeedTest" data-action="speed-test">
+        <div class="action-icon">03</div>
+        <div class="action-body">
+          <div class="action-title">ISP Speed Test</div>
+          <div class="action-desc">Download/Upload/Ping/Jitter/Bufferbloat + আনুমানিক প্যাকেজ।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card" id="btnRouter" data-action="router-info">
+        <div class="action-icon">04</div>
+        <div class="action-body">
+          <div class="action-title">Router চেক</div>
+          <div class="action-desc">রাউটার reachable, অ্যাডমিন পেজ সংকেত, মডেল/ব্র্যান্ড হিন্ট।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card" id="btnOnu" data-action="onu-check">
+        <div class="action-icon">05</div>
+        <div class="action-body">
+          <div class="action-title">ONU চেক</div>
+          <div class="action-desc">ONU/Gateway reachability ও পাওয়ার/লাইন সমস্যার Heuristic সংকেত।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card" id="btnCable" data-action="cable-check">
+        <div class="action-icon">06</div>
+        <div class="action-body">
+          <div class="action-title">Cable / RJ45 চেক</div>
+          <div class="action-desc">লিংক স্পিড, error/drop ও Cat5/Cat6/RJ45 punching সংকেত।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card" id="btnPressure" data-action="bandwidth-pressure">
+        <div class="action-icon">07</div>
+        <div class="action-body">
+          <div class="action-title">Bandwidth Pressure</div>
+          <div class="action-desc">বর্তমান লোকাল নেটওয়ার্ক ব্যবহার/চাপের স্ন্যাপশট।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+
+      <button class="action-card subtle" id="btnGateway" data-action="gateway">
+        <div class="action-icon">08</div>
+        <div class="action-body">
+          <div class="action-title">Gateway Ping</div>
+          <div class="action-desc">শুধু ডিফল্ট গেটওয়ে IP ও ping (ISP-router hop এর লোকাল প্রোক্সি)।</div>
+        </div>
+        <div class="action-cta">চালান</div>
+      </button>
+    </section>
+
+    <section class="workspace">
+      <div class="card result-card">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">লাইভ ফলাফল</p>
+            <h3 id="resultTitle">কোনো টেস্ট চালানো হয়নি</h3>
+            <p class="card-sub" id="resultSubtitle">একটি বাটনে ক্লিক করলে এখানে বিস্তারিত ফলাফল দেখাবে।</p>
+          </div>
+          <div class="loading" id="loading" aria-live="polite">
+            <span class="spinner"></span>
+            <span id="loadingText">চলছে...</span>
+          </div>
+        </div>
+        <div id="resultBadges" class="badges"></div>
+        <div id="resultBody" class="result-body">
+          <div class="empty-state">
+            <div class="empty-icon">◎</div>
+            <p>অন-ডিমান্ড মোড সক্রিয়। স্টার্টআপে কোনো স্ক্যান হয়নি।</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card report-card">
+        <div class="card-head report-head">
+          <div>
+            <p class="eyebrow">বাংলা শর্ট রিপোর্ট</p>
+            <h3>কপি-রেডি রিপোর্ট</h3>
+            <p class="card-sub">আপনি যেসব টেস্ট চালাবেন, সেই তথ্য দিয়ে রিপোর্ট আপডেট হবে।</p>
+          </div>
+          <button class="copy-btn" id="btnCopyReport">
+            <span class="copy-btn-icon">⎘</span>
+            <span id="copyBtnText">কপি রিপোর্ট</span>
+          </button>
+        </div>
+        <div class="report-meta">
+          <span id="reportUpdated">আপডেট: এখনো হয়নি</span>
+          <span class="report-hint">Measured/Heuristic আলাদা লেবেল থাকবে</span>
+        </div>
+        <textarea id="reportText" class="report-text" readonly></textarea>
+        <p class="copy-status" id="copyStatus" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p><strong>FR ISP Test</strong> • অন-ডিমান্ড ডায়াগনস্টিক। কোনো ব্যাকগ্রাউন্ড পোলিং নেই।</p>
+      <p class="footer-note">নোট: ফোন থেকে রাউটারের WAN/ONU ইন্টারনাল কাউন্টার সরাসরি পড়া সবসময় সম্ভব নয়; তাই কিছু ফলাফল Heuristic হিসাবে দেখানো হয়।</p>
+      <details class="api-settings">
+        <summary>API সেটিংস (Local/Termux)</summary>
+        <div class="api-settings-row">
+          <label for="apiBaseInput" class="api-settings-label">API Base URL</label>
+          <div class="api-settings-controls">
+            <input id="apiBaseInput" class="api-input" type="url" placeholder="http://127.0.0.1:8000" />
+            <button id="btnSaveApi" class="small-btn" type="button">Save</button>
+            <button id="btnResetApi" class="small-btn ghost" type="button">Reset</button>
+          </div>
+          <p class="api-settings-help">APK/স্ট্যাটিক মোডে FastAPI সার্ভারের ঠিকানা দিন (যেমন Termux: <code>http://127.0.0.1:8000</code>)। খালি রাখলে same-origin ব্যবহার হবে।</p>
+        </div>
+      </details>
+    </footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

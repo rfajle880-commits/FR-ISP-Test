@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -16,13 +17,17 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.regex.Pattern
 
 class NetworkProbeRunner(private val context: Context) {
 
     data class FullTestOutput(
         val detectedIspName: String?,
+        val wifiSignal: WifiSignalInfo,
         val gatewayStats: ProbeStats,
         val wanStats: ProbeStats,
         val speedStats: SpeedStats,
@@ -32,6 +37,7 @@ class NetworkProbeRunner(private val context: Context) {
 
     suspend fun runFullTest(
         wifiNetwork: Network,
+        lang: AppLanguage,
         onProgress: (percent: Int, phaseText: String) -> Unit,
         onLiveDownload: (Double) -> Unit,
         onLiveUpload: (Double) -> Unit
@@ -65,6 +71,7 @@ class NetworkProbeRunner(private val context: Context) {
 
         try {
             onProgress(8, "Detecting router gateway & ISP…")
+            val wifiSignal = readWifiSignalInfo(cm, wifiNetwork)
             val gatewayIp = detectGatewayIp(cm, wifiNetwork)
             val ispName = detectIspName(wifiNetwork)
 
@@ -80,14 +87,14 @@ class NetworkProbeRunner(private val context: Context) {
                 DiagnosticEngine.buildProbeStats("Gateway", listOf(false), emptyList(), "none")
             }
 
-            onProgress(38, "Measuring WAN packet loss & jitter…")
+            onProgress(36, "Measuring WAN packet loss & jitter…")
             val wanStats = probeWanHost(wifiNetwork)
 
-            onProgress(55, "Measuring Download speed…")
-            val (dlMbps, dlCv) = measureDownloadSpeed(wifiNetwork, onLiveDownload)
+            onProgress(52, "Measuring Download speed…")
+            val (dlMbps, dlCv) = measureDownloadSpeedMultiStream(wifiNetwork, onLiveDownload)
 
-            onProgress(80, "Measuring Upload speed…")
-            val ulMbps = measureUploadSpeed(wifiNetwork, onLiveUpload)
+            onProgress(78, "Measuring Upload speed…")
+            val ulMbps = measureUploadSpeedMultiStream(wifiNetwork, onLiveUpload)
 
             onProgress(96, "Analyzing ISP-to-router health…")
             val speedStats = SpeedStats(
@@ -100,12 +107,15 @@ class NetworkProbeRunner(private val context: Context) {
                 gateway = gatewayStats,
                 wan = wanStats,
                 speed = speedStats,
-                linkResetDetected = resetOccurred
+                linkResetDetected = resetOccurred,
+                wifiSignal = wifiSignal,
+                lang = lang
             )
 
             onProgress(100, "Diagnostic complete")
             FullTestOutput(
                 detectedIspName = ispName,
+                wifiSignal = wifiSignal,
                 gatewayStats = gatewayStats,
                 wanStats = wanStats,
                 speedStats = speedStats,
@@ -115,6 +125,37 @@ class NetworkProbeRunner(private val context: Context) {
         } finally {
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
+    }
+
+    private fun readWifiSignalInfo(cm: ConnectivityManager, wifiNetwork: Network): WifiSignalInfo {
+        var rssi: Int? = null
+        var linkSpeed: Int? = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val sig = cm.getNetworkCapabilities(wifiNetwork)?.signalStrength
+            if (sig != null && sig in -110..-10) {
+                rssi = sig
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        val wifiMgr = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        @Suppress("DEPRECATION")
+        val info = wifiMgr?.connectionInfo
+        if (info != null) {
+            @Suppress("DEPRECATION")
+            val legacyRssi = info.rssi
+            if (rssi == null && legacyRssi in -110..-10) {
+                rssi = legacyRssi
+            }
+            @Suppress("DEPRECATION")
+            val speed = info.linkSpeed
+            if (speed > 0) {
+                linkSpeed = speed
+            }
+        }
+
+        return WifiSignalInfo(rssiDbm = rssi, linkSpeedMbps = linkSpeed)
     }
 
     private fun detectGatewayIp(cm: ConnectivityManager, wifiNetwork: Network): String? {
@@ -148,7 +189,6 @@ class NetworkProbeRunner(private val context: Context) {
     }
 
     private fun detectIspName(wifiNetwork: Network): String? {
-        // 1. ipwho.is (HTTPS)
         runCatching {
             val json = httpGetString(wifiNetwork, "https://ipwho.is/", 3500)
             if (json != null) {
@@ -163,7 +203,6 @@ class NetworkProbeRunner(private val context: Context) {
             }
         }
 
-        // 2. ipinfo.io (HTTPS)
         runCatching {
             val json = httpGetString(wifiNetwork, "https://ipinfo.io/json", 3500)
             if (json != null) {
@@ -174,7 +213,6 @@ class NetworkProbeRunner(private val context: Context) {
             }
         }
 
-        // 3. ip-api.com (HTTP fallback)
         runCatching {
             val json = httpGetString(
                 wifiNetwork,
@@ -197,7 +235,7 @@ class NetworkProbeRunner(private val context: Context) {
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
         conn.requestMethod = "GET"
-        conn.setRequestProperty("User-Agent", "FR-ISP-Test/1.0")
+        conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -231,13 +269,10 @@ class NetworkProbeRunner(private val context: Context) {
         wifiNetwork: Network,
         fallbackPorts: List<Int>
     ): ProbeStats {
-        // Attempt native /system/bin/ping first (measures true ICMP RTT & packet loss)
         val icmpStats = runIcmpPing(host, count)
         if (icmpStats != null && icmpStats.received > 0) {
             return icmpStats
         }
-
-        // Fallback to paced TCP connect probes bound explicitly to Wi-Fi network
         return runTcpConnectProbes(host, count, wifiNetwork, fallbackPorts)
     }
 
@@ -291,7 +326,6 @@ class NetworkProbeRunner(private val context: Context) {
         wifiNetwork: Network,
         ports: List<Int>
     ): ProbeStats {
-        // Find an open TCP port first
         val targetPort = ports.firstOrNull { port ->
             runCatching {
                 wifiNetwork.socketFactory.createSocket().use { s ->
@@ -320,76 +354,129 @@ class NetworkProbeRunner(private val context: Context) {
         return DiagnosticEngine.buildProbeStats(host, outcomes, rtts, "TCP:$targetPort")
     }
 
-    private fun measureDownloadSpeed(
+    /**
+     * Uses 3 concurrent HTTPS streams with TCP slow-start warm-up discard (800 ms)
+     * to saturate and measure the user's real ISP package speed accurately.
+     */
+    private fun measureDownloadSpeedMultiStream(
         wifiNetwork: Network,
         onLiveMbps: (Double) -> Unit
     ): Pair<Double?, Double?> {
         val endpoints = listOf(
-            "https://speed.cloudflare.com/__down?bytes=25000000",
+            "https://speed.cloudflare.com/__down?bytes=15000000",
             "https://sin1-sgp.speedtest.network.ovh.net/files/10Mb.dat",
             "https://bom1-ynm1.speedtest.network.ovh.net/files/10Mb.dat",
             "https://nbg1-speed.hetzner.com/100MB.bin"
         )
+
         for (urlStr in endpoints) {
-            val res = runCatching {
-                val conn = openGetWithRedirects(wifiNetwork, urlStr) ?: return@runCatching null
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching null
-                    val buf = ByteArray(32 * 1024)
-                    val input = conn.inputStream
-                    val startNs = System.nanoTime()
-                    val warmupNs = 300_000_000L
-                    val maxDurationNs = 5_200_000_000L
-
-                    var measuredStartNs = 0L
-                    var measuredBytes = 0L
-                    var bucketStartNs = 0L
-                    var bucketBytes = 0L
-                    val bucketsMbps = mutableListOf<Double>()
-
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        val now = System.nanoTime()
-                        val sinceStart = now - startNs
-                        if (sinceStart < warmupNs) continue
-
-                        if (measuredStartNs == 0L) {
-                            measuredStartNs = now
-                            bucketStartNs = now
-                        }
-                        measuredBytes += read
-                        bucketBytes += read
-
-                        val bucketElapsedNs = now - bucketStartNs
-                        if (bucketElapsedNs >= 500_000_000L) {
-                            val mbpsBucket = (bucketBytes * 8.0) / (bucketElapsedNs / 1_000_000_000.0 * 1_000_000.0)
-                            bucketsMbps.add(mbpsBucket)
-                            val totalElapsedSec = (now - measuredStartNs) / 1_000_000_000.0
-                            if (totalElapsedSec > 0.1) {
-                                onLiveMbps((measuredBytes * 8.0) / (totalElapsedSec * 1_000_000.0))
-                            }
-                            bucketStartNs = now
-                            bucketBytes = 0L
-                        }
-
-                        if (sinceStart >= maxDurationNs) break
-                    }
-
-                    if (measuredStartNs == 0L || measuredBytes < 16_384L) return@runCatching null
-                    val totalSec = (System.nanoTime() - measuredStartNs) / 1_000_000_000.0
-                    if (totalSec <= 0.05) return@runCatching null
-                    val finalMbps = (measuredBytes * 8.0) / (totalSec * 1_000_000.0)
-                    onLiveMbps(finalMbps)
-                    Pair(finalMbps, DiagnosticEngine.computeCvPercent(bucketsMbps))
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
-
-            if (res != null) return res
+            val result = runDownloadStreams(wifiNetwork, urlStr, streamCount = 3, onLiveMbps = onLiveMbps)
+            if (result != null) return result
         }
         return Pair(null, null)
+    }
+
+    private fun runDownloadStreams(
+        wifiNetwork: Network,
+        urlStr: String,
+        streamCount: Int,
+        onLiveMbps: (Double) -> Unit
+    ): Pair<Double?, Double?>? {
+        val warmupNs = 800_000_000L
+        val activeWindowNs = 5_200_000_000L
+        val totalLimitNs = warmupNs + activeWindowNs
+
+        val startNs = System.nanoTime()
+        val measuredBytes = AtomicLong(0L)
+        val stopFlag = AtomicBoolean(false)
+        val activeConnections = java.util.Collections.synchronizedList(mutableListOf<HttpURLConnection>())
+
+        val pool = Executors.newFixedThreadPool(streamCount)
+        try {
+            val tasks = (0 until streamCount).map {
+                Callable<Boolean> {
+                    var anyRead = false
+                    while (!stopFlag.get() && (System.nanoTime() - startNs) < totalLimitNs) {
+                        val conn = openGetWithRedirects(wifiNetwork, urlStr) ?: break
+                        activeConnections.add(conn)
+                        try {
+                            if (conn.responseCode !in 200..299) break
+                            val buf = ByteArray(32 * 1024)
+                            val input = conn.inputStream
+                            while (!stopFlag.get()) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                anyRead = true
+                                val elapsed = System.nanoTime() - startNs
+                                if (elapsed >= totalLimitNs) {
+                                    stopFlag.set(true)
+                                    break
+                                }
+                                if (elapsed >= warmupNs) {
+                                    measuredBytes.addAndGet(read.toLong())
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            break
+                        } finally {
+                            activeConnections.remove(conn)
+                            runCatching { conn.disconnect() }
+                        }
+                        if (!anyRead) break
+                    }
+                    anyRead
+                }
+            }
+
+            val futures = tasks.map { pool.submit(it) }
+
+            // Sampler loop on caller thread for live Mbps & bucket CV%
+            val bucketMbps = mutableListOf<Double>()
+            var lastSampleNs = startNs + warmupNs
+            var lastSampleBytes = 0L
+
+            while (!stopFlag.get()) {
+                val now = System.nanoTime()
+                val elapsed = now - startNs
+                if (elapsed >= totalLimitNs || futures.all { it.isDone }) {
+                    stopFlag.set(true)
+                    break
+                }
+                if (elapsed > warmupNs + 400_000_000L && (now - lastSampleNs) >= 500_000_000L) {
+                    val totalNow = measuredBytes.get()
+                    val dtBucketSec = (now - lastSampleNs) / 1_000_000_000.0
+                    val deltaBytes = totalNow - lastSampleBytes
+                    if (dtBucketSec > 0.1 && deltaBytes > 0) {
+                        bucketMbps.add((deltaBytes * 8.0) / (dtBucketSec * 1_000_000.0))
+                    }
+                    val activeSec = (now - (startNs + warmupNs)) / 1_000_000_000.0
+                    if (activeSec > 0.15 && totalNow > 0) {
+                        onLiveMbps((totalNow * 8.0) / (activeSec * 1_000_000.0))
+                    }
+                    lastSampleNs = now
+                    lastSampleBytes = totalNow
+                }
+                Thread.sleep(100L)
+            }
+
+            stopFlag.set(true)
+            synchronized(activeConnections) {
+                activeConnections.forEach { runCatching { it.disconnect() } }
+            }
+            val anySuccess = futures.any { runCatching { it.get() }.getOrDefault(false) }
+            if (!anySuccess) return null
+
+            val totalBytes = measuredBytes.get()
+            val endNs = System.nanoTime()
+            val activeDurationSec = ((minOf(endNs, startNs + totalLimitNs)) - (startNs + warmupNs)) / 1_000_000_000.0
+            if (totalBytes < 16_384L || activeDurationSec <= 0.1) return null
+
+            val finalMbps = (totalBytes * 8.0) / (activeDurationSec * 1_000_000.0)
+            onLiveMbps(finalMbps)
+            return Pair(finalMbps, DiagnosticEngine.computeCvPercent(bucketMbps))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun openGetWithRedirects(wifiNetwork: Network, initialUrl: String): HttpURLConnection? {
@@ -421,21 +508,24 @@ class NetworkProbeRunner(private val context: Context) {
         return null
     }
 
-    companion object {
-        private const val BROWSER_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-    }
-
-    private fun measureUploadSpeed(
+    /**
+     * Uses 2 concurrent chunked upload streams to saturate upload bandwidth,
+     * with fixed-length fallback if chunked is rejected.
+     */
+    private fun measureUploadSpeedMultiStream(
         wifiNetwork: Network,
         onLiveMbps: (Double) -> Unit
     ): Double? {
-        val chunkedMbps = runCatching {
-            streamUploadChunked(wifiNetwork, "https://speed.cloudflare.com/__up", onLiveMbps)
+        val multi = runCatching {
+            streamUploadMultiChunked(
+                wifiNetwork = wifiNetwork,
+                urlStr = "https://speed.cloudflare.com/__up",
+                streamCount = 2,
+                onLiveMbps = onLiveMbps
+            )
         }.getOrNull()
-        if (chunkedMbps != null) return chunkedMbps
+        if (multi != null) return multi
 
-        // Fallback fixed-length upload (2 MB)
         val fallbackUrls = listOf(
             "https://speed.cloudflare.com/__up",
             "https://httpbin.org/post"
@@ -449,67 +539,93 @@ class NetworkProbeRunner(private val context: Context) {
         return null
     }
 
-    private fun streamUploadChunked(
+    private fun streamUploadMultiChunked(
         wifiNetwork: Network,
         urlStr: String,
+        streamCount: Int,
         onLiveMbps: (Double) -> Unit
     ): Double? {
-        val conn = wifiNetwork.openConnection(URL(urlStr)) as HttpURLConnection
-        conn.connectTimeout = 5000
-        conn.readTimeout = 6000
-        conn.doOutput = true
-        conn.requestMethod = "POST"
-        conn.setChunkedStreamingMode(32 * 1024)
-        conn.setRequestProperty("Content-Type", "application/octet-stream")
-        conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
-        if (urlStr.contains("cloudflare.com")) {
-            conn.setRequestProperty("Referer", "https://speed.cloudflare.com/")
-            conn.setRequestProperty("Origin", "https://speed.cloudflare.com")
-        }
+        val warmupNs = 600_000_000L
+        val activeWindowNs = 4_200_000_000L
+        val totalLimitNs = warmupNs + activeWindowNs
 
+        val startNs = System.nanoTime()
+        val measuredBytes = AtomicLong(0L)
+        val stopFlag = AtomicBoolean(false)
         val payload = ByteArray(32 * 1024) { (it and 0xFF).toByte() }
-        return try {
-            val startNs = System.nanoTime()
-            val warmupNs = 350_000_000L
-            val maxDurationNs = 4_500_000_000L
-            var measuredStartNs = 0L
-            var measuredBytes = 0L
-            var lastUiNs = startNs
+        val pool = Executors.newFixedThreadPool(streamCount)
 
-            conn.outputStream.use { out ->
-                while (true) {
-                    out.write(payload)
-                    val now = System.nanoTime()
-                    val elapsed = now - startNs
-                    if (elapsed >= warmupNs) {
-                        if (measuredStartNs == 0L) {
-                            measuredStartNs = now
-                        } else {
-                            measuredBytes += payload.size
-                        }
-                        if (now - lastUiNs >= 400_000_000L && measuredStartNs > 0L) {
-                            val sec = (now - measuredStartNs) / 1_000_000_000.0
-                            if (sec > 0.1) {
-                                onLiveMbps((measuredBytes * 8.0) / (sec * 1_000_000.0))
-                            }
-                            lastUiNs = now
-                        }
+        try {
+            val tasks = (0 until streamCount).map {
+                Callable<Boolean> {
+                    val conn = wifiNetwork.openConnection(URL(urlStr)) as HttpURLConnection
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 6000
+                    conn.doOutput = true
+                    conn.requestMethod = "POST"
+                    conn.setChunkedStreamingMode(32 * 1024)
+                    conn.setRequestProperty("Content-Type", "application/octet-stream")
+                    conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+                    if (urlStr.contains("cloudflare.com")) {
+                        conn.setRequestProperty("Referer", "https://speed.cloudflare.com/")
+                        conn.setRequestProperty("Origin", "https://speed.cloudflare.com")
                     }
-                    if (elapsed >= maxDurationNs) break
+                    try {
+                        conn.outputStream.use { out ->
+                            while (!stopFlag.get()) {
+                                out.write(payload)
+                                val elapsed = System.nanoTime() - startNs
+                                if (elapsed >= totalLimitNs) {
+                                    stopFlag.set(true)
+                                    break
+                                }
+                                if (elapsed >= warmupNs) {
+                                    measuredBytes.addAndGet(payload.size.toLong())
+                                }
+                            }
+                            out.flush()
+                        }
+                        conn.responseCode in 200..299
+                    } catch (_: Throwable) {
+                        false
+                    } finally {
+                        conn.disconnect()
+                    }
                 }
-                out.flush()
             }
 
-            val code = conn.responseCode
-            if (code !in 200..299) return null
-            if (measuredStartNs == 0L || measuredBytes < 32 * 1024L) return null
-            val totalSec = (System.nanoTime() - measuredStartNs) / 1_000_000_000.0
-            if (totalSec <= 0.05) return null
-            val finalMbps = (measuredBytes * 8.0) / (totalSec * 1_000_000.0)
+            val futures = tasks.map { pool.submit(it) }
+            while (!stopFlag.get()) {
+                val now = System.nanoTime()
+                val elapsed = now - startNs
+                if (elapsed >= totalLimitNs || futures.all { it.isDone }) {
+                    stopFlag.set(true)
+                    break
+                }
+                if (elapsed > warmupNs + 300_000_000L) {
+                    val totalNow = measuredBytes.get()
+                    val activeSec = (now - (startNs + warmupNs)) / 1_000_000_000.0
+                    if (activeSec > 0.15 && totalNow > 0) {
+                        onLiveMbps((totalNow * 8.0) / (activeSec * 1_000_000.0))
+                    }
+                }
+                Thread.sleep(150L)
+            }
+
+            stopFlag.set(true)
+            val anySuccess = futures.any { runCatching { it.get() }.getOrDefault(false) }
+            if (!anySuccess) return null
+
+            val totalBytes = measuredBytes.get()
+            val endNs = System.nanoTime()
+            val activeDurationSec = ((minOf(endNs, startNs + totalLimitNs)) - (startNs + warmupNs)) / 1_000_000_000.0
+            if (totalBytes < 32 * 1024L || activeDurationSec <= 0.1) return null
+
+            val finalMbps = (totalBytes * 8.0) / (activeDurationSec * 1_000_000.0)
             onLiveMbps(finalMbps)
-            finalMbps
+            return finalMbps
         } finally {
-            conn.disconnect()
+            pool.shutdownNow()
         }
     }
 
@@ -554,5 +670,10 @@ class NetworkProbeRunner(private val context: Context) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    companion object {
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     }
 }

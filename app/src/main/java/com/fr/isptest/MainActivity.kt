@@ -92,7 +92,6 @@ class MainActivity : AppCompatActivity() {
     private fun applyLanguageToStaticUi() {
         val isBn = currentLang == AppLanguage.BN
 
-        // Top language pill highlight
         if (isBn) {
             applyBadgeStyle(binding.btnLangBn, "বাংলা", R.color.bg_primary, R.color.electric_blue)
             applyBadgeStyle(binding.btnLangEn, "English", R.color.text_secondary, R.color.bg_card_elevated)
@@ -103,9 +102,9 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvLanguageLabel.text = if (isBn) "ভাষা / Language" else "Language / ভাষা"
         binding.tvAppSubtitle.text = if (isBn) {
-            "ISP থেকে রাউটার হেলথ ও লাইন ডায়াগনস্টিকস"
+            "ISP থেকে রাউটার প্যাকেজ ও লাইন ডায়াগনস্টিকস"
         } else {
-            "ISP-to-Router Health & Line Diagnostics"
+            "ISP-to-Router Package & Line Diagnostics"
         }
 
         if (testJob?.isActive != true) {
@@ -124,22 +123,20 @@ class MainActivity : AppCompatActivity() {
         updateIspSourceTag()
 
         binding.tvDiagnosticsTitle.text = if (isBn) {
-            "স্মার্ট ডায়াগনস্টিক প্যানেল"
+            "লাইন ও রাউটার চেক প্যানেল"
         } else {
-            "Smart Diagnostic Panel"
+            "Line & Router Diagnostic Panel"
         }
-        binding.tvCenterDiagnosisTitle.text = if (isBn) "সম্ভাব্য মূল সমস্যা" else "Primary Diagnosis"
-
-        binding.tvStep1Label.text = if (isBn) "ধাপ ১" else "Step 1"
-        binding.tvStep2Label.text = if (isBn) "ধাপ ২" else "Step 2"
-        binding.tvStep3Label.text = if (isBn) "ধাপ ৩" else "Step 3"
-        binding.tvStep4Label.text = if (isBn) "ধাপ ৪" else "Step 4"
-
-        binding.tvRouterTitle.text = if (isBn) "রাউটার / LAN" else "Router / LAN"
-        binding.tvLossTitle.text = if (isBn) "প্যাকেট লস ও জিটার" else "Loss & Jitter"
-        binding.tvBwTitle.text = if (isBn) "ব্যান্ডউইথ স্থিতিশীলতা" else "Bandwidth Stability"
-        binding.tvPowerTitle.text = if (isBn) "পাওয়ার / চার্জার" else "Power / Charger"
-        binding.tvPowerHardwareTag.text = "Hardware-inferred"
+        binding.tvLocalLineTitle.text = if (isBn) "১. লোকাল লাইন" else "1. Local Line"
+        binding.tvOnuTitle.text = if (isBn) "২. অনু (ONU)" else "2. ONU"
+        binding.tvOnuHardwareTag.text = "Hardware-inferred"
+        binding.tvRouterTitle.text = if (isBn) "৩. রাউটার সিগন্যাল" else "3. Router Signal"
+        binding.tvBwTitle.text = if (isBn) "৪. ব্যান্ডউইথ" else "4. Bandwidth"
+        binding.tvDetailedTitle.text = if (isBn) {
+            "বিস্তারিত সমস্যা বিশ্লেষণ (ভেঙে লেখা)"
+        } else {
+            "Detailed Problem Breakdown"
+        }
 
         binding.tvReportSectionTitle.text = if (isBn) {
             "শর্ট ডায়াগনস্টিক রিপোর্ট (বাংলা)"
@@ -150,18 +147,14 @@ class MainActivity : AppCompatActivity() {
 
         if (lastOutput == null) {
             binding.tvWifiPill.text = if (isBn) "প্রস্তুত" else "Ready"
-            binding.tvCenterDiagnosisValue.text = if (isBn) {
-                "টেস্ট চালাতে Start Now চাপুন"
+            binding.tvLocalLineDetail.text = if (isBn) "ভালো আছে না চাপে আছে" else "Good or under load"
+            binding.tvOnuDetail.text = if (isBn) "ভালো আছে না চাপে আছে" else "Good or under pressure"
+            binding.tvRouterDetail.text = if (isBn) "সিগন্যাল ও রাউটারের চাপ" else "Signal & router load"
+            binding.tvBwDetail.text = if (isBn) "ভালো, চাপে নাকি প্যাকেট লস" else "Good, busy, or packet loss"
+            binding.tvDetailedBreakdown.text = if (isBn) {
+                "রাউটার, লোকাল লাইন, অনু ও ব্যান্ডউইথ বিস্তারিত জানতে উপরে 'Start Now' চাপুন।"
             } else {
-                "Tap Start Now to diagnose"
-            }
-            binding.tvRouterDetail.text = if (isBn) "গেটওয়ে পিং ও LAN যাচাই" else "Gateway ping & LAN check"
-            binding.tvLossDetail.text = if (isBn) "লোকাল কেবল / ONU সিগন্যাল" else "Local cable / ONU signal"
-            binding.tvBwDetail.text = if (isBn) "রাউটার থেকে ISP রুট স্থিতিশীলতা" else "Router to ISP path stability"
-            binding.tvPowerDetail.text = if (isBn) {
-                "অস্বাভাবিক ড্রপ বা রিসেট থেকে অনুমিত"
-            } else {
-                "Inferred strictly from erratic drops/resets"
+                "Tap 'Start Now' above for a detailed breakdown of router, line, ONU, and bandwidth."
             }
             binding.tvReportPreview.text = if (isBn) {
                 "টেস্ট চালাতে উপরে 'Start Now' বাটনে ট্যাপ করুন।"
@@ -170,10 +163,10 @@ class MainActivity : AppCompatActivity() {
             }
             val idleLabel = if (isBn) "অপেক্ষায়" else "Ready"
             listOf(
+                binding.badgeLocalLineStatus,
+                binding.badgeOnuStatus,
                 binding.badgeRouterStatus,
-                binding.badgeLossStatus,
-                binding.badgeBwStatus,
-                binding.badgePowerStatus
+                binding.badgeBwStatus
             ).forEach { badge ->
                 applyBadgeStyle(badge, idleLabel, R.color.status_idle, R.color.status_idle_bg)
             }
@@ -248,6 +241,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val output = probeRunner.runFullTest(
                     wifiNetwork = gate.network,
+                    lang = currentLang,
                     onProgress = { pct, phase ->
                         uiScope.launch {
                             binding.progressBar.progress = pct
@@ -297,9 +291,9 @@ class MainActivity : AppCompatActivity() {
         if (currentLang == AppLanguage.EN) return phase
         return when {
             phase.startsWith("Detecting router") -> "রাউটার গেটওয়ে ও ISP শনাক্ত হচ্ছে…"
-            phase.startsWith("Checking Router") -> "রাউটার / LAN হেলথ যাচাই হচ্ছে…"
-            phase.startsWith("Measuring WAN") -> "প্যাকেট লস ও জিটার মাপা হচ্ছে…"
-            phase.startsWith("Measuring Download") -> "ডাউনলোড স্পিড মাপা হচ্ছে…"
+            phase.startsWith("Checking Router") -> "রাউটার / সিগন্যাল যাচাই হচ্ছে…"
+            phase.startsWith("Measuring WAN") -> "লোকাল লাইন ও প্যাকেট লস মাপা হচ্ছে…"
+            phase.startsWith("Measuring Download") -> "আসল ডাউনলোড প্যাকেজ স্পিড মাপা হচ্ছে…"
             phase.startsWith("Measuring Upload") -> "আপলোড স্পিড মাপা হচ্ছে…"
             phase.startsWith("Analyzing") -> "ফলাফল বিশ্লেষণ করা হচ্ছে…"
             phase.startsWith("Diagnostic complete") -> "ডায়াগনস্টিক সম্পন্ন হয়েছে"
@@ -319,7 +313,8 @@ class MainActivity : AppCompatActivity() {
         val gwPing = output.gatewayStats.avgRttMs?.let { "${DiagnosticEngine.fmt1(it)} ms" } ?: "N/A"
         val wanPing = output.wanStats.avgRttMs?.let { "${DiagnosticEngine.fmt1(it)} ms" } ?: "N/A"
         val wanJitter = output.wanStats.jitterMs?.let { "${DiagnosticEngine.fmt1(it)} ms" } ?: "N/A"
-        binding.tvLatencyMeta.text = "Gateway: $gwPing  •  ISP Ping: $wanPing  •  Jitter: $wanJitter"
+        val rssiPart = output.wifiSignal.rssiDbm?.let { "  •  Wi-Fi: ${it} dBm" }.orEmpty()
+        binding.tvLatencyMeta.text = "Gateway: $gwPing  •  ISP Ping: $wanPing  •  Jitter: $wanJitter$rssiPart"
 
         if (!userEditedIsp && !output.detectedIspName.isNullOrBlank()) {
             isProgrammaticIspUpdate = true
@@ -333,30 +328,23 @@ class MainActivity : AppCompatActivity() {
             wan = output.wanStats,
             speed = output.speedStats,
             linkResetDetected = output.linkResetDetected,
+            wifiSignal = output.wifiSignal,
             lang = currentLang
         )
 
-        // Centered Primary Diagnosis Hub inside the card
-        val faultLabel = assess.faultCategory.label(currentLang)
-        binding.tvCenterDiagnosisValue.text = faultLabel
-        val centerColor = when (assess.faultCategory) {
-            FaultCategory.NONE -> R.color.status_ok
-            FaultCategory.LOCAL_CABLE, FaultCategory.ISP_SERVER -> R.color.status_warn
-            FaultCategory.ROUTER_OR_CHARGER, FaultCategory.ONU_OR_CHARGER -> R.color.status_issue
-        }
-        binding.tvCenterDiagnosisValue.setTextColor(ContextCompat.getColor(this, centerColor))
+        applyDiagnosticBadge(binding.badgeLocalLineStatus, assess.localLine)
+        binding.tvLocalLineDetail.text = assess.localLine.detail
 
-        applyStatusBadge(binding.badgeRouterStatus, assess.routerLanHealth.status)
-        binding.tvRouterDetail.text = assess.routerLanHealth.detail
+        applyDiagnosticBadge(binding.badgeOnuStatus, assess.onuHealth)
+        binding.tvOnuDetail.text = assess.onuHealth.detail
 
-        applyStatusBadge(binding.badgeLossStatus, assess.packetLossAndJitter.status)
-        binding.tvLossDetail.text = assess.packetLossAndJitter.detail
+        applyDiagnosticBadge(binding.badgeRouterStatus, assess.routerSignalHealth)
+        binding.tvRouterDetail.text = assess.routerSignalHealth.detail
 
-        applyStatusBadge(binding.badgeBwStatus, assess.bandwidthStability.status)
-        binding.tvBwDetail.text = assess.bandwidthStability.detail
+        applyDiagnosticBadge(binding.badgeBwStatus, assess.bandwidthStatus)
+        binding.tvBwDetail.text = assess.bandwidthStatus.detail
 
-        applyStatusBadge(binding.badgePowerStatus, assess.powerChargerStability.status)
-        binding.tvPowerDetail.text = assess.powerChargerStability.detail
+        binding.tvDetailedBreakdown.text = assess.detailedBreakdown
 
         refreshReportPreview()
     }
@@ -368,6 +356,7 @@ class MainActivity : AppCompatActivity() {
             wan = output.wanStats,
             speed = output.speedStats,
             linkResetDetected = output.linkResetDetected,
+            wifiSignal = output.wifiSignal,
             lang = currentLang
         )
         val report = DiagnosticEngine.formatReport(
@@ -413,12 +402,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyStatusBadge(view: TextView, status: HealthStatus) {
-        val text = if (currentLang == AppLanguage.BN) status.bengaliLabel else status.label
-        when (status) {
-            HealthStatus.OK -> applyBadgeStyle(view, text, R.color.status_ok, R.color.status_ok_bg)
-            HealthStatus.WARNING -> applyBadgeStyle(view, text, R.color.status_warn, R.color.status_warn_bg)
-            HealthStatus.ISSUE -> applyBadgeStyle(view, text, R.color.status_issue, R.color.status_issue_bg)
+    private fun applyDiagnosticBadge(view: TextView, item: DiagnosticItem) {
+        when (item.status) {
+            HealthStatus.OK -> applyBadgeStyle(view, item.statusLabel, R.color.status_ok, R.color.status_ok_bg)
+            HealthStatus.WARNING -> applyBadgeStyle(view, item.statusLabel, R.color.status_warn, R.color.status_warn_bg)
+            HealthStatus.ISSUE -> applyBadgeStyle(view, item.statusLabel, R.color.status_issue, R.color.status_issue_bg)
         }
     }
 

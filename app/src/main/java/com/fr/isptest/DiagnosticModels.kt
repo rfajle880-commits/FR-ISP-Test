@@ -5,10 +5,10 @@ enum class AppLanguage {
     BN
 }
 
-enum class HealthStatus(val label: String, val bengaliLabel: String) {
-    OK("OK", "ভালো (OK)"),
-    WARNING("Warning", "সতর্কতা"),
-    ISSUE("Issue", "সমস্যা")
+enum class HealthStatus {
+    OK,
+    WARNING,
+    ISSUE
 }
 
 enum class FaultCategory(val bengaliLabel: String, val englishLabel: String) {
@@ -21,6 +21,11 @@ enum class FaultCategory(val bengaliLabel: String, val englishLabel: String) {
     fun label(lang: AppLanguage): String =
         if (lang == AppLanguage.BN) bengaliLabel else englishLabel
 }
+
+data class WifiSignalInfo(
+    val rssiDbm: Int?,
+    val linkSpeedMbps: Int?
+)
 
 data class ProbeStats(
     val host: String,
@@ -45,13 +50,15 @@ data class SpeedStats(
 
 data class DiagnosticItem(
     val status: HealthStatus,
+    val statusLabel: String,
     val detail: String
 )
 
 data class DiagnosticAssessment(
-    val bandwidthStability: DiagnosticItem,
-    val packetLossAndJitter: DiagnosticItem,
-    val routerLanHealth: DiagnosticItem,
-    val powerChargerStability: DiagnosticItem,
-    val faultCategory: FaultCategory
+    val localLine: DiagnosticItem,
+    val onuHealth: DiagnosticItem,
+    val routerSignalHealth: DiagnosticItem,
+    val bandwidthStatus: DiagnosticItem,
+    val faultCategory: FaultCategory,
+    val detailedBreakdown: String
 )

@@ -74,77 +74,51 @@ object DiagnosticEngine {
         wan: ProbeStats,
         speed: SpeedStats,
         linkResetDetected: Boolean,
-        lang: AppLanguage = AppLanguage.EN
+        wifiSignal: WifiSignalInfo = WifiSignalInfo(null, null),
+        lang: AppLanguage = AppLanguage.BN
     ): DiagnosticAssessment {
-        val routerItem = evaluateRouterHealth(gateway, lang)
-        val lossItem = evaluatePacketLossAndJitter(wan, gateway, lang)
-        val bwItem = evaluateBandwidthStability(wan, speed, lang)
-        val powerItem = evaluatePowerChargerInferred(gateway, wan, linkResetDetected, lang)
+        val localLine = evaluateLocalLine(wan, gateway, lang)
+        val onuHealth = evaluateOnuHealth(gateway, wan, linkResetDetected, lang)
+        val routerSignalHealth = evaluateRouterSignalAndHealth(gateway, wifiSignal, lang)
+        val bandwidthStatus = evaluateBandwidthStatus(wan, speed, lang)
 
         val faultCategory = determineFaultCategory(
-            routerItem = routerItem,
-            lossItem = lossItem,
-            bwItem = bwItem,
-            powerItem = powerItem,
+            localLine = localLine,
+            onuHealth = onuHealth,
+            routerSignalHealth = routerSignalHealth,
+            bandwidthStatus = bandwidthStatus,
             gateway = gateway,
             wan = wan,
             speed = speed,
             linkResetDetected = linkResetDetected
         )
 
+        val detailedBreakdown = buildDetailedBreakdown(
+            gateway = gateway,
+            wan = wan,
+            speed = speed,
+            wifiSignal = wifiSignal,
+            localLine = localLine,
+            onuHealth = onuHealth,
+            routerSignalHealth = routerSignalHealth,
+            bandwidthStatus = bandwidthStatus,
+            faultCategory = faultCategory,
+            linkResetDetected = linkResetDetected,
+            lang = lang
+        )
+
         return DiagnosticAssessment(
-            bandwidthStability = bwItem,
-            packetLossAndJitter = lossItem,
-            routerLanHealth = routerItem,
-            powerChargerStability = powerItem,
-            faultCategory = faultCategory
+            localLine = localLine,
+            onuHealth = onuHealth,
+            routerSignalHealth = routerSignalHealth,
+            bandwidthStatus = bandwidthStatus,
+            faultCategory = faultCategory,
+            detailedBreakdown = detailedBreakdown
         )
     }
 
-    private fun evaluateRouterHealth(gateway: ProbeStats, lang: AppLanguage): DiagnosticItem {
-        if (gateway.received == 0 || gateway.avgRttMs == null) {
-            return DiagnosticItem(
-                HealthStatus.ISSUE,
-                if (lang == AppLanguage.BN) {
-                    "গেটওয়ে ${gateway.host} পাওয়া যায়নি (১০০% লস)"
-                } else {
-                    "Gateway ${gateway.host} unreachable (100% loss)"
-                }
-            )
-        }
-        val avg = gateway.avgRttMs
-        val jitter = gateway.jitterMs ?: 0.0
-        val loss = gateway.lossPercent
-
-        return when {
-            loss >= 5.0 || avg >= 40.0 -> DiagnosticItem(
-                HealthStatus.ISSUE,
-                if (lang == AppLanguage.BN) {
-                    "${fmt1(avg)} ms গড়, ${fmt1(loss)}% লস (${gateway.method})"
-                } else {
-                    "${fmt1(avg)} ms avg, ${fmt1(loss)}% loss (${gateway.method})"
-                }
-            )
-            loss > 0.0 || avg >= 15.0 || jitter >= 10.0 -> DiagnosticItem(
-                HealthStatus.WARNING,
-                if (lang == AppLanguage.BN) {
-                    "${fmt1(avg)} ms গড়, ${fmt1(jitter)} ms জিটার, ${fmt1(loss)}% লস"
-                } else {
-                    "${fmt1(avg)} ms avg, ${fmt1(jitter)} ms jitter, ${fmt1(loss)}% loss"
-                }
-            )
-            else -> DiagnosticItem(
-                HealthStatus.OK,
-                if (lang == AppLanguage.BN) {
-                    "${fmt1(avg)} ms গড়, 0% লস (${gateway.method})"
-                } else {
-                    "${fmt1(avg)} ms avg, 0% loss (${gateway.method})"
-                }
-            )
-        }
-    }
-
-    private fun evaluatePacketLossAndJitter(
+    // 1. লোকাল লাইন: ভালো আছে / চাপে আছে / সমস্যা আছে
+    private fun evaluateLocalLine(
         wan: ProbeStats,
         gateway: ProbeStats,
         lang: AppLanguage
@@ -152,94 +126,46 @@ object DiagnosticEngine {
         if (wan.received == 0) {
             return DiagnosticItem(
                 HealthStatus.ISSUE,
-                if (lang == AppLanguage.BN) {
-                    "WAN সংযোগ নেই (১০০% প্যাকেট লস)"
-                } else {
-                    "WAN unreachable (100% packet loss)"
-                }
+                if (lang == AppLanguage.BN) "সমস্যা আছে" else "Issue",
+                if (lang == AppLanguage.BN) "লাইনে সংযোগ নেই (১০০% লস)" else "No line response (100% loss)"
             )
         }
         val loss = maxOf(wan.lossPercent, gateway.lossPercent)
         val jitter = wan.jitterMs ?: 0.0
 
         return when {
-            loss >= 3.0 || jitter >= 25.0 -> DiagnosticItem(
+            loss >= 3.0 -> DiagnosticItem(
                 HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "সমস্যা আছে" else "Issue",
                 if (lang == AppLanguage.BN) {
-                    "লস ${fmt1(loss)}%, জিটার ${fmt1(jitter)} ms — কেবল/ONU সিগন্যাল সমস্যা"
+                    "কেবলে ${fmt1(loss)}% প্যাকেট লস"
                 } else {
-                    "Loss ${fmt1(loss)}%, jitter ${fmt1(jitter)} ms — cable/ONU signal issue"
+                    "${fmt1(loss)}% packet loss on line"
                 }
             )
-            loss > 0.0 || jitter >= 10.0 -> DiagnosticItem(
+            loss > 0.0 || jitter >= 12.0 -> DiagnosticItem(
                 HealthStatus.WARNING,
+                if (lang == AppLanguage.BN) "চাপে আছে" else "Under Load",
                 if (lang == AppLanguage.BN) {
-                    "লস ${fmt1(loss)}%, জিটার ${fmt1(jitter)} ms — হালকা লাইন ফ্লাকচুয়েশন"
+                    "লস ${fmt1(loss)}%, জিটার ${fmt1(jitter)} ms"
                 } else {
-                    "Loss ${fmt1(loss)}%, jitter ${fmt1(jitter)} ms — minor line fluctuation"
+                    "Loss ${fmt1(loss)}%, jitter ${fmt1(jitter)} ms"
                 }
             )
             else -> DiagnosticItem(
                 HealthStatus.OK,
+                if (lang == AppLanguage.BN) "ভালো আছে" else "Good",
                 if (lang == AppLanguage.BN) {
-                    "0% প্যাকেট লস, জিটার ${fmt1(jitter)} ms"
+                    "0% লস, জিটার ${fmt1(jitter)} ms"
                 } else {
-                    "0% packet loss, jitter ${fmt1(jitter)} ms"
+                    "0% loss, jitter ${fmt1(jitter)} ms"
                 }
             )
         }
     }
 
-    private fun evaluateBandwidthStability(
-        wan: ProbeStats,
-        speed: SpeedStats,
-        lang: AppLanguage
-    ): DiagnosticItem {
-        if (wan.received == 0 || wan.avgRttMs == null) {
-            return DiagnosticItem(
-                HealthStatus.ISSUE,
-                if (lang == AppLanguage.BN) "ISP রুটে স্থিতিশীল সংযোগ নেই" else "No stable WAN route to ISP"
-            )
-        }
-        val spread = if (wan.maxRttMs != null && wan.minRttMs != null) {
-            wan.maxRttMs - wan.minRttMs
-        } else 0.0
-        val jitter = wan.jitterMs ?: 0.0
-        val cv = speed.downloadCvPercent
-
-        return when {
-            wan.lossPercent >= 5.0 || jitter >= 25.0 || wan.spikeCount >= 3 || speed.downloadMbps == null -> DiagnosticItem(
-                HealthStatus.ISSUE,
-                if (lang == AppLanguage.BN) {
-                    "অস্থিতিশীল রুট: পিং ${fmt1(wan.avgRttMs)} ms, জিটার ${fmt1(jitter)} ms"
-                } else {
-                    "Unstable path: ping ${fmt1(wan.avgRttMs)} ms, jitter ${fmt1(jitter)} ms"
-                }
-            )
-            jitter >= 10.0 || spread >= 60.0 || (cv != null && cv >= 40.0) -> DiagnosticItem(
-                HealthStatus.WARNING,
-                if (lang == AppLanguage.BN) {
-                    "মাঝারি ওঠানামা: পিং ${fmt1(wan.avgRttMs)} ms (স্প্রেড ${fmt1(spread)} ms)"
-                } else {
-                    "Moderate variance: ping ${fmt1(wan.avgRttMs)} ms (spread ${fmt1(spread)} ms)"
-                }
-            )
-            else -> DiagnosticItem(
-                HealthStatus.OK,
-                if (lang == AppLanguage.BN) {
-                    "স্থিতিশীল: পিং ${fmt1(wan.avgRttMs)} ms, জিটার ${fmt1(jitter)} ms"
-                } else {
-                    "Stable: ping ${fmt1(wan.avgRttMs)} ms, jitter ${fmt1(jitter)} ms"
-                }
-            )
-        }
-    }
-
-    /**
-     * Strictly hardware-inferred without fabricating voltage or electrical readings.
-     * Flags adapter/power instability ONLY when mid-test link resets or erratic consecutive burst drops occur.
-     */
-    private fun evaluatePowerChargerInferred(
+    // 2. অনু (ONU): ভালো আছে / চাপে আছে / সমস্যা আছে (Hardware-inferred from resets/bursts, no fake voltage/dBm)
+    private fun evaluateOnuHealth(
         gateway: ProbeStats,
         wan: ProbeStats,
         linkResetDetected: Boolean,
@@ -248,72 +174,205 @@ object DiagnosticEngine {
         if (linkResetDetected) {
             return DiagnosticItem(
                 HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "সমস্যা আছে" else "Issue",
                 if (lang == AppLanguage.BN) {
-                    "Hardware-inferred: টেস্টের মাঝে Wi-Fi/রাউটার লিংক রিসেট হয়েছে; চার্জার/অ্যাডাপ্টার চেক করুন"
+                    "Hardware-inferred: লিংক রিসেট হয়েছে"
                 } else {
-                    "Hardware-inferred: Mid-test link reset occurred; check router/ONU power adapter"
+                    "Hardware-inferred: Mid-test link reset"
                 }
             )
         }
+
         val erraticGatewayBurst = gateway.maxConsecutiveDrops >= 2 ||
             (gateway.lossPercent >= 15.0 && gateway.spikeCount >= 2)
-        val erraticWanBurst = wan.maxConsecutiveDrops >= 3 && wan.lossPercent >= 15.0 && wan.spikeCount >= 2
+        val erraticWanBurst = (wan.maxConsecutiveDrops >= 3 && wan.lossPercent >= 10.0) ||
+            (wan.lossPercent >= 15.0 && wan.spikeCount >= 2)
+        val jitter = wan.jitterMs ?: 0.0
 
         return when {
-            erraticGatewayBurst -> DiagnosticItem(
+            erraticGatewayBurst || erraticWanBurst -> DiagnosticItem(
                 HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "সমস্যা আছে" else "Issue",
                 if (lang == AppLanguage.BN) {
-                    "Hardware-inferred: গেটওয়েতে পরপর ${gateway.maxConsecutiveDrops}টি ড্রপ; রাউটার অ্যাডাপ্টার সমস্যা হতে পারে"
+                    "Hardware-inferred: পরপর ড্রপ (${maxOf(gateway.maxConsecutiveDrops, wan.maxConsecutiveDrops)}x)"
                 } else {
-                    "Hardware-inferred: ${gateway.maxConsecutiveDrops}x consecutive gateway drops; possible adapter issue"
+                    "Hardware-inferred: ${maxOf(gateway.maxConsecutiveDrops, wan.maxConsecutiveDrops)}x burst drops"
                 }
             )
-            erraticWanBurst -> DiagnosticItem(
+            wan.maxConsecutiveDrops >= 2 || (wan.lossPercent > 0.0 && jitter >= 15.0) -> DiagnosticItem(
                 HealthStatus.WARNING,
+                if (lang == AppLanguage.BN) "চাপে আছে" else "Under Pressure",
                 if (lang == AppLanguage.BN) {
-                    "Hardware-inferred: পরপর ${wan.maxConsecutiveDrops}টি ড্রপ ও স্পাইক; ONU অ্যাডাপ্টার চেক করুন"
+                    "Hardware-inferred: জিটার ${fmt1(jitter)} ms ও ড্রপ"
                 } else {
-                    "Hardware-inferred: ${wan.maxConsecutiveDrops}x burst drops with spikes; check ONU adapter"
+                    "Hardware-inferred: ${fmt1(jitter)} ms jitter & drops"
                 }
             )
             else -> DiagnosticItem(
                 HealthStatus.OK,
+                if (lang == AppLanguage.BN) "ভালো আছে" else "Good",
                 if (lang == AppLanguage.BN) {
-                    "Hardware-inferred: কোনো অস্বাভাবিক ড্রপ বা রিসেট পাওয়া যায়নি"
+                    "Hardware-inferred: রিসেট/বার্স্ট নেই"
                 } else {
-                    "Hardware-inferred: No erratic drops or link resets detected"
+                    "Hardware-inferred: No resets or bursts"
+                }
+            )
+        }
+    }
+
+    // 3. রাউটার সিগন্যাল ও অবস্থা: ভালো আছে / রাউটার চাপে আছে / সিগন্যাল সমস্যা
+    private fun evaluateRouterSignalAndHealth(
+        gateway: ProbeStats,
+        wifiSignal: WifiSignalInfo,
+        lang: AppLanguage
+    ): DiagnosticItem {
+        val rssi = wifiSignal.rssiDbm
+        val linkSpeed = wifiSignal.linkSpeedMbps
+        val sigText = rssi?.let { "${it} dBm" } ?: ""
+
+        if (gateway.received == 0 || gateway.avgRttMs == null) {
+            return DiagnosticItem(
+                HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "সিগন্যাল সমস্যা" else "Signal Issue",
+                if (lang == AppLanguage.BN) "গেটওয়ে রেসপন্স নেই" else "Gateway unreachable"
+            )
+        }
+
+        val avg = gateway.avgRttMs
+        val jitter = gateway.jitterMs ?: 0.0
+        val loss = gateway.lossPercent
+
+        if ((rssi != null && rssi < -75) || loss >= 5.0 || avg >= 40.0) {
+            val detailBn = buildString {
+                append("পিং ${fmt1(avg)} ms")
+                if (loss > 0.0) append(", লস ${fmt1(loss)}%")
+                if (sigText.isNotEmpty()) append(", Wi-Fi $sigText")
+            }
+            val detailEn = buildString {
+                append("Ping ${fmt1(avg)} ms")
+                if (loss > 0.0) append(", loss ${fmt1(loss)}%")
+                if (sigText.isNotEmpty()) append(", Wi-Fi $sigText")
+            }
+            return DiagnosticItem(
+                HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "সিগন্যাল সমস্যা" else "Signal Issue",
+                if (lang == AppLanguage.BN) detailBn else detailEn
+            )
+        }
+
+        if (loss > 0.0 || avg >= 15.0 || jitter >= 10.0 || (rssi != null && rssi < -68)) {
+            val detailBn = buildString {
+                append("পিং ${fmt1(avg)} ms, জিটার ${fmt1(jitter)} ms")
+                if (sigText.isNotEmpty()) append(" ($sigText)")
+            }
+            val detailEn = buildString {
+                append("Ping ${fmt1(avg)} ms, jitter ${fmt1(jitter)} ms")
+                if (sigText.isNotEmpty()) append(" ($sigText)")
+            }
+            return DiagnosticItem(
+                HealthStatus.WARNING,
+                if (lang == AppLanguage.BN) "রাউটার চাপে আছে" else "Router Busy",
+                if (lang == AppLanguage.BN) detailBn else detailEn
+            )
+        }
+
+        val okDetail = buildString {
+            append(if (lang == AppLanguage.BN) "পিং ${fmt1(avg)} ms" else "Ping ${fmt1(avg)} ms")
+            if (sigText.isNotEmpty()) append(" • $sigText")
+            if (linkSpeed != null && linkSpeed > 0) append(" • $linkSpeed Mbps")
+        }
+        return DiagnosticItem(
+            HealthStatus.OK,
+            if (lang == AppLanguage.BN) "ভালো আছে" else "Good",
+            okDetail
+        )
+    }
+
+    // 4. ব্যান্ডউইথ: ভালো আছে / চাপে আছে / প্যাকেট লস আছে
+    private fun evaluateBandwidthStatus(
+        wan: ProbeStats,
+        speed: SpeedStats,
+        lang: AppLanguage
+    ): DiagnosticItem {
+        if (wan.received == 0 || wan.avgRttMs == null) {
+            return DiagnosticItem(
+                HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "প্যাকেট লস আছে" else "Packet Loss",
+                if (lang == AppLanguage.BN) "ISP রুট পাওয়া যায়নি" else "No ISP route"
+            )
+        }
+        if (wan.lossPercent > 0.0) {
+            return DiagnosticItem(
+                HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "প্যাকেট লস আছে" else "Packet Loss",
+                if (lang == AppLanguage.BN) {
+                    "WAN লস ${fmt1(wan.lossPercent)}%, পিং ${fmt1(wan.avgRttMs)} ms"
+                } else {
+                    "WAN loss ${fmt1(wan.lossPercent)}%, ping ${fmt1(wan.avgRttMs)} ms"
+                }
+            )
+        }
+
+        val jitter = wan.jitterMs ?: 0.0
+        val spread = if (wan.maxRttMs != null && wan.minRttMs != null) {
+            wan.maxRttMs - wan.minRttMs
+        } else 0.0
+        val cv = speed.downloadCvPercent
+
+        return when {
+            speed.downloadMbps == null -> DiagnosticItem(
+                HealthStatus.ISSUE,
+                if (lang == AppLanguage.BN) "চাপে আছে" else "Under Load",
+                if (lang == AppLanguage.BN) "ডাউনলোড সার্ভার সাড়া দেয়নি" else "Download server failed"
+            )
+            jitter >= 12.0 || spread >= 60.0 || wan.spikeCount >= 2 || (cv != null && cv >= 40.0) -> DiagnosticItem(
+                HealthStatus.WARNING,
+                if (lang == AppLanguage.BN) "চাপে আছে" else "Under Load",
+                if (lang == AppLanguage.BN) {
+                    "পিং ${fmt1(wan.avgRttMs)} ms, জিটার ${fmt1(jitter)} ms"
+                } else {
+                    "Ping ${fmt1(wan.avgRttMs)} ms, jitter ${fmt1(jitter)} ms"
+                }
+            )
+            else -> DiagnosticItem(
+                HealthStatus.OK,
+                if (lang == AppLanguage.BN) "ভালো আছে" else "Good",
+                if (lang == AppLanguage.BN) {
+                    "স্থিতিশীল • পিং ${fmt1(wan.avgRttMs)} ms"
+                } else {
+                    "Stable • ping ${fmt1(wan.avgRttMs)} ms"
                 }
             )
         }
     }
 
     private fun determineFaultCategory(
-        routerItem: DiagnosticItem,
-        lossItem: DiagnosticItem,
-        bwItem: DiagnosticItem,
-        powerItem: DiagnosticItem,
+        localLine: DiagnosticItem,
+        onuHealth: DiagnosticItem,
+        routerSignalHealth: DiagnosticItem,
+        bandwidthStatus: DiagnosticItem,
         gateway: ProbeStats,
         wan: ProbeStats,
         speed: SpeedStats,
         linkResetDetected: Boolean
     ): FaultCategory {
-        if (routerItem.status == HealthStatus.OK &&
-            lossItem.status == HealthStatus.OK &&
-            bwItem.status == HealthStatus.OK &&
-            powerItem.status == HealthStatus.OK &&
+        if (routerSignalHealth.status == HealthStatus.OK &&
+            localLine.status == HealthStatus.OK &&
+            bandwidthStatus.status == HealthStatus.OK &&
+            onuHealth.status == HealthStatus.OK &&
             speed.downloadMbps != null
         ) {
             return FaultCategory.NONE
         }
 
-        if (routerItem.status != HealthStatus.OK ||
+        if (routerSignalHealth.status != HealthStatus.OK ||
             (linkResetDetected && gateway.lossPercent > 0.0) ||
-            (powerItem.status == HealthStatus.ISSUE && gateway.lossPercent > 0.0)
+            (onuHealth.status == HealthStatus.ISSUE && gateway.lossPercent > 0.0)
         ) {
             return FaultCategory.ROUTER_OR_CHARGER
         }
 
-        if (powerItem.status != HealthStatus.OK) {
+        if (onuHealth.status != HealthStatus.OK) {
             return FaultCategory.ONU_OR_CHARGER
         }
 
@@ -322,6 +381,87 @@ object DiagnosticEngine {
         }
 
         return FaultCategory.ISP_SERVER
+    }
+
+    private fun buildDetailedBreakdown(
+        gateway: ProbeStats,
+        wan: ProbeStats,
+        speed: SpeedStats,
+        wifiSignal: WifiSignalInfo,
+        localLine: DiagnosticItem,
+        onuHealth: DiagnosticItem,
+        routerSignalHealth: DiagnosticItem,
+        bandwidthStatus: DiagnosticItem,
+        faultCategory: FaultCategory,
+        linkResetDetected: Boolean,
+        lang: AppLanguage
+    ): String {
+        val dlText = speed.downloadMbps?.let { "${fmt1(it)} Mbps" } ?: if (lang == AppLanguage.BN) "ব্যর্থ" else "Failed"
+        val ulText = speed.uploadMbps?.let { "${fmt1(it)} Mbps" } ?: if (lang == AppLanguage.BN) "ব্যর্থ" else "Failed"
+        val gwPing = gateway.avgRttMs?.let { "${fmt1(it)} ms" } ?: "N/A"
+        val wanPing = wan.avgRttMs?.let { "${fmt1(it)} ms" } ?: "N/A"
+        val wanJitter = wan.jitterMs?.let { "${fmt1(it)} ms" } ?: "N/A"
+        val rssiNote = wifiSignal.rssiDbm?.let {
+            if (lang == AppLanguage.BN) {
+                when {
+                    it >= -65 -> "Wi-Fi সিগন্যাল ভালো ($it dBm) — রাউটার থেকে পূর্ণ স্পিড পাওয়া যাচ্ছে।"
+                    it >= -74 -> "Wi-Fi সিগন্যাল মাঝারি ($it dBm) — রাউটারের কাছে গেলে আরও সঠিক প্যাকেজ স্পিড পাবেন।"
+                    else -> "Wi-Fi সিগন্যাল দুর্বল ($it dBm) — দূরত্ব/দেয়ালের কারণে স্পিড কম আসতে পারে।"
+                }
+            } else {
+                when {
+                    it >= -65 -> "Wi-Fi signal strong ($it dBm) — reflects delivered router throughput."
+                    it >= -74 -> "Wi-Fi signal moderate ($it dBm) — move closer for exact package speed."
+                    else -> "Wi-Fi signal weak ($it dBm) — distance/walls may throttle measured speed."
+                }
+            }
+        }
+
+        if (lang == AppLanguage.EN) {
+            return buildString {
+                appendLine("Overall Result: ${faultCategory.englishLabel}")
+                appendLine("• Router & Wi-Fi: ${routerSignalHealth.statusLabel} (Gateway ping $gwPing, loss ${fmt1(gateway.lossPercent)}%).")
+                if (rssiNote != null) appendLine("• $rssiNote")
+                appendLine("• Local Line: ${localLine.statusLabel} (WAN loss ${fmt1(wan.lossPercent)}%, jitter $wanJitter).")
+                appendLine("• ONU / Power (Hardware-inferred): ${onuHealth.statusLabel} — ${if (linkResetDetected) "link reset detected during test." else "no erratic power resets detected."}")
+                appendLine("• Bandwidth & Speed: ${bandwidthStatus.statusLabel} (Down $dlText / Up $ulText, ISP ping $wanPing).")
+                append("• Action: ${actionAdviceEn(faultCategory, wifiSignal.rssiDbm)}")
+            }
+        }
+
+        return buildString {
+            appendLine("মূল সিদ্ধান্ত: ${faultCategory.bengaliLabel}")
+            appendLine("• রাউটার ও সিগন্যাল: ${routerSignalHealth.statusLabel} (গেটওয়ে পিং $gwPing, লস ${fmt1(gateway.lossPercent)}%)।")
+            if (rssiNote != null) appendLine("• $rssiNote")
+            appendLine("• লোকাল লাইন: ${localLine.statusLabel} (WAN প্যাকেট লস ${fmt1(wan.lossPercent)}%, জিটার $wanJitter)।")
+            appendLine("• অনু (ONU) [Hardware-inferred]: ${onuHealth.statusLabel} — ${if (linkResetDetected) "টেস্টের মাঝে লিংক রিসেট হয়েছে, চার্জার/অ্যাডাপ্টার চেক করুন।" else "অস্বাভাবিক রিসেট বা বার্স্ট ড্রপ পাওয়া যায়নি।"}")
+            appendLine("• ব্যান্ডউইথ ও প্যাকেজ স্পিড: ${bandwidthStatus.statusLabel} (ডাউনলোড $dlText / আপলোড $ulText, ISP পিং $wanPing)।")
+            append("• করণীয়: ${actionAdviceBn(faultCategory, wifiSignal.rssiDbm)}")
+        }
+    }
+
+    private fun actionAdviceBn(faultCategory: FaultCategory, rssiDbm: Int?): String = when (faultCategory) {
+        FaultCategory.NONE -> "রাউটার, কেবল, অনু এবং ISP লাইন সব ঠিক আছে; কোনো সমস্যার লক্ষণ নেই।"
+        FaultCategory.ROUTER_OR_CHARGER -> if (rssiDbm != null && rssiDbm < -75) {
+            "ফোনের Wi-Fi সিগন্যাল দুর্বল—রাউটারের কাছে এসে আবার টেস্ট করুন; কাছে এসেও পিং/লস থাকলে রাউটার বা এর চার্জার পরীক্ষা করুন।"
+        } else {
+            "রাউটারে চাপ বা গেটওয়ে ড্রপ হচ্ছে—রাউটার রিস্টার্ট দিন, অতিরিক্ত ডিভাইস/ডাউনলোড বন্ধ করে দেখুন এবং রাউটারের পাওয়ার অ্যাডাপ্টার চেক করুন।"
+        }
+        FaultCategory.ONU_OR_CHARGER -> "অনু (ONU) বা এর চার্জার অস্থির মনে হচ্ছে—অনুর পাওয়ার অ্যাডাপ্টার পরিবর্তন করে এবং ফাইবার জ্যাক/অপটিক্যাল লাইট পরীক্ষা করুন।"
+        FaultCategory.LOCAL_CABLE -> "রাউটার পর্যন্ত ভালো থাকলেও লাইনে প্যাকেট লস হচ্ছে—অনু থেকে রাউটারের Cat5/Cat6 কেবল ও ফাইবার প্যাচ কর্ড পরীক্ষা করুন।"
+        FaultCategory.ISP_SERVER -> "রাউটার ও কেবল ঠিক আছে, কিন্তু ISP সার্ভারে চাপ বা পিং ওঠানামা করছে—আইএসপি সাপোর্টে রিপোর্টটি পাঠান।"
+    }
+
+    private fun actionAdviceEn(faultCategory: FaultCategory, rssiDbm: Int?): String = when (faultCategory) {
+        FaultCategory.NONE -> "Router, cable, ONU, and ISP link are all healthy."
+        FaultCategory.ROUTER_OR_CHARGER -> if (rssiDbm != null && rssiDbm < -75) {
+            "Wi-Fi signal is weak—retest closer to the router; if gateway ping/loss persists, check router or its power adapter."
+        } else {
+            "Router is under load or dropping packets—reboot router, check connected load, and inspect its power adapter."
+        }
+        FaultCategory.ONU_OR_CHARGER -> "Erratic bursts/reset indicate ONU or adapter instability—check ONU power adapter and fiber patch."
+        FaultCategory.LOCAL_CABLE -> "Router LAN is healthy but WAN drops packets—inspect Cat5/Cat6 cable between ONU and router or fiber drop."
+        FaultCategory.ISP_SERVER -> "Local hardware is healthy; upstream ISP jitter/congestion detected—share this report with your ISP."
     }
 
     fun formatReport(

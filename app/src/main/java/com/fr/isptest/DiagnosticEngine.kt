@@ -251,7 +251,7 @@ object DiagnosticEngine {
         }
 
         // 4. Local cable / fiber patch / ONU signal issue (packet loss present while router LAN is clean)
-        if (wan.lossPercent > 0.0 || lossItem.status == HealthStatus.ISSUE) {
+        if (wan.lossPercent > 0.0) {
             return FaultCategory.LOCAL_CABLE
         }
 

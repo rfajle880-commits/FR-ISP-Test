@@ -1,0 +1,45 @@
+name: Build FR ISP Test Native Android APK
+
+on:
+  push:
+    branches: [ native-kotlin, main ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Generate Android PNG Launcher Icons from Custom Logo
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 scripts/generate_icons.py
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run Unit Tests & Build Debug APK
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Package APK Artifact
+        run: |
+          mkdir -p dist-apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/FR-ISP-Test.apk
+          ls -lh dist-apk/FR-ISP-Test.apk
+
+      - name: Upload FR-ISP-Test.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: FR-ISP-Test-Native-APK
+          path: dist-apk/FR-ISP-Test.apk

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FR ISP Test</string>
+    <string name="app_subtitle">ISP-to-Router Health &amp; Line Diagnostics</string>
+    <string name="btn_start_now">Start Now</string>
+    <string name="btn_testing">Testing…</string>
+    <string name="mobile_data_block_msg">দয়া করে মোবাইল ডাটা বন্ধ করে Wi-Fi কানেক্ট করুন।</string>
+    <string name="isp_label">ISP Center Name</string>
+    <string name="isp_hint">Auto-detected or tap to edit ISP name</string>
+    <string name="isp_auto_tag">Auto-detected (editable)</string>
+    <string name="metric_download">Download</string>
+    <string name="metric_upload">Upload</string>
+    <string name="metric_loss">Packet Loss</string>
+    <string name="panel_diagnostics_title">Smart Diagnostic Panel</string>
+    <string name="diag_bw_title">Bandwidth Stability</string>
+    <string name="diag_bw_sub">Router to ISP path based on latency stability</string>
+    <string name="diag_loss_title">Packet Loss &amp; Jitter</string>
+    <string name="diag_loss_sub">Local cable / ONU signal indicator</string>
+    <string name="diag_router_title">Router / LAN Health</string>
+    <string name="diag_router_sub">Gateway ping &amp; local LAN link</string>
+    <string name="diag_power_title">Power / Charger Instability</string>
+    <string name="diag_power_sub">Hardware-inferred from erratic drops or resets only</string>
+    <string name="hardware_inferred_tag">Hardware-inferred</string>
+    <string name="report_section_title">শর্ট ডায়াগনস্টিক রিপোর্ট (বাংলা)</string>
+    <string name="btn_copy_report">এক ক্লিকে কপি করুন</string>
+    <string name="btn_copied_report">কপি হয়েছে ✓</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_ok">OK</string>
+    <string name="status_warning">Warning</string>
+    <string name="status_issue">Issue</string>
+</resources>

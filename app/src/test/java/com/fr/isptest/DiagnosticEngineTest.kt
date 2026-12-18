@@ -143,4 +143,38 @@ class DiagnosticEngineTest {
         assertTrue(report.contains("0%"))
         assertTrue(report.contains("কোনো সমস্যা নেই"))
     }
+
+    @Test
+    fun englishReportAndBengaliEvaluationWorkCorrectly() {
+        val gw = DiagnosticEngine.buildProbeStats(
+            host = "192.168.0.1",
+            outcomes = List(10) { true },
+            rtts = List(10) { 2.0 },
+            method = "ICMP"
+        )
+        val wan = DiagnosticEngine.buildProbeStats(
+            host = "1.1.1.1",
+            outcomes = List(15) { true },
+            rtts = List(15) { 14.0 },
+            method = "ICMP"
+        )
+        val speed = SpeedStats(downloadMbps = 40.0, uploadMbps = 35.0, downloadCvPercent = 6.0)
+
+        val bnAssess = DiagnosticEngine.evaluate(gw, wan, speed, linkResetDetected = false, lang = AppLanguage.BN)
+        assertTrue(bnAssess.powerChargerStability.detail.contains("Hardware-inferred"))
+        assertFalse(bnAssess.powerChargerStability.detail.contains("12V"))
+
+        val enReport = DiagnosticEngine.formatReport(
+            ispName = "Gmax",
+            downloadMbps = 40.0,
+            uploadMbps = 35.0,
+            packetLossPercent = 0.0,
+            faultCategory = bnAssess.faultCategory,
+            lang = AppLanguage.EN
+        )
+        assertTrue(enReport.contains("ISP Center: Gmax"))
+        assertTrue(enReport.contains("Download Speed: 40 Mbps"))
+        assertTrue(enReport.contains("Upload Speed: 35 Mbps"))
+        assertTrue(enReport.contains("No Issue Detected"))
+    }
 }

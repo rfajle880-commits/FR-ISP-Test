@@ -1,17 +1,25 @@
 package com.fr.isptest
 
-enum class HealthStatus(val label: String) {
-    OK("OK"),
-    WARNING("Warning"),
-    ISSUE("Issue")
+enum class AppLanguage {
+    EN,
+    BN
 }
 
-enum class FaultCategory(val bengaliLabel: String) {
-    NONE("কোনো সমস্যা নেই"),
-    ROUTER_OR_CHARGER("রাউটার বা চার্জার"),
-    ONU_OR_CHARGER("ONU বা চার্জার"),
-    LOCAL_CABLE("লোকাল কেবল"),
-    ISP_SERVER("ISP সার্ভার")
+enum class HealthStatus(val label: String, val bengaliLabel: String) {
+    OK("OK", "ভালো (OK)"),
+    WARNING("Warning", "সতর্কতা"),
+    ISSUE("Issue", "সমস্যা")
+}
+
+enum class FaultCategory(val bengaliLabel: String, val englishLabel: String) {
+    NONE("কোনো সমস্যা নেই", "No Issue Detected"),
+    ROUTER_OR_CHARGER("রাউটার বা চার্জার", "Router or Charger"),
+    ONU_OR_CHARGER("ONU বা চার্জার", "ONU or Charger"),
+    LOCAL_CABLE("লোকাল কেবল", "Local Cable"),
+    ISP_SERVER("ISP সার্ভার", "ISP Server");
+
+    fun label(lang: AppLanguage): String =
+        if (lang == AppLanguage.BN) bengaliLabel else englishLabel
 }
 
 data class ProbeStats(

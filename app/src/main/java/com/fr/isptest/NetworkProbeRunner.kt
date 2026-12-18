@@ -326,21 +326,19 @@ class NetworkProbeRunner(private val context: Context) {
     ): Pair<Double?, Double?> {
         val endpoints = listOf(
             "https://speed.cloudflare.com/__down?bytes=25000000",
-            "https://ash-speed.hetzner.com/10MB.bin"
+            "https://sin1-sgp.speedtest.network.ovh.net/files/10Mb.dat",
+            "https://bom1-ynm1.speedtest.network.ovh.net/files/10Mb.dat",
+            "https://nbg1-speed.hetzner.com/100MB.bin"
         )
         for (urlStr in endpoints) {
             val res = runCatching {
-                val conn = wifiNetwork.openConnection(URL(urlStr)) as HttpURLConnection
-                conn.connectTimeout = 5000
-                conn.readTimeout = 6000
-                conn.useCaches = false
-                conn.setRequestProperty("User-Agent", "FR-ISP-Test/1.0")
+                val conn = openGetWithRedirects(wifiNetwork, urlStr) ?: return@runCatching null
                 try {
                     if (conn.responseCode !in 200..299) return@runCatching null
                     val buf = ByteArray(32 * 1024)
                     val input = conn.inputStream
                     val startNs = System.nanoTime()
-                    val warmupNs = 350_000_000L
+                    val warmupNs = 300_000_000L
                     val maxDurationNs = 5_200_000_000L
 
                     var measuredStartNs = 0L
@@ -394,6 +392,40 @@ class NetworkProbeRunner(private val context: Context) {
         return Pair(null, null)
     }
 
+    private fun openGetWithRedirects(wifiNetwork: Network, initialUrl: String): HttpURLConnection? {
+        var currentUrl = initialUrl
+        for (hop in 0..3) {
+            val conn = wifiNetwork.openConnection(URL(currentUrl)) as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 5000
+            conn.readTimeout = 6000
+            conn.useCaches = false
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+            conn.setRequestProperty("Accept", "*/*")
+            if (currentUrl.contains("cloudflare.com")) {
+                conn.setRequestProperty("Referer", "https://speed.cloudflare.com/")
+                conn.setRequestProperty("Origin", "https://speed.cloudflare.com")
+            }
+
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) return null
+                currentUrl = URL(URL(currentUrl), location).toString()
+                continue
+            }
+            return conn
+        }
+        return null
+    }
+
+    companion object {
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    }
+
     private fun measureUploadSpeed(
         wifiNetwork: Network,
         onLiveMbps: (Double) -> Unit
@@ -429,7 +461,11 @@ class NetworkProbeRunner(private val context: Context) {
         conn.requestMethod = "POST"
         conn.setChunkedStreamingMode(32 * 1024)
         conn.setRequestProperty("Content-Type", "application/octet-stream")
-        conn.setRequestProperty("User-Agent", "FR-ISP-Test/1.0")
+        conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+        if (urlStr.contains("cloudflare.com")) {
+            conn.setRequestProperty("Referer", "https://speed.cloudflare.com/")
+            conn.setRequestProperty("Origin", "https://speed.cloudflare.com")
+        }
 
         val payload = ByteArray(32 * 1024) { (it and 0xFF).toByte() }
         return try {
@@ -490,7 +526,11 @@ class NetworkProbeRunner(private val context: Context) {
         conn.requestMethod = "POST"
         conn.setFixedLengthStreamingMode(totalBytes)
         conn.setRequestProperty("Content-Type", "application/octet-stream")
-        conn.setRequestProperty("User-Agent", "FR-ISP-Test/1.0")
+        conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+        if (urlStr.contains("cloudflare.com")) {
+            conn.setRequestProperty("Referer", "https://speed.cloudflare.com/")
+            conn.setRequestProperty("Origin", "https://speed.cloudflare.com")
+        }
 
         val chunk = ByteArray(32 * 1024) { (it and 0xFF).toByte() }
         return try {

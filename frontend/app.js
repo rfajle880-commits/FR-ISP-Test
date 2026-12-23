@@ -216,6 +216,14 @@
     state.toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
   }
 
+  function emitAgent(type, data) {
+    try {
+      window.dispatchEvent(new CustomEvent('fr-isp-agent', {
+        detail: Object.assign({ type }, data || {}),
+      }));
+    } catch (_) { /* agent is optional */ }
+  }
+
   function setStatus(kind, text) {
     if (!el.statusPill) return;
     el.statusPill.classList.remove('busy', 'ok', 'bad', 'offline');
@@ -680,6 +688,7 @@
         resetGaugePhase('ms', 200);
         setGauge({ phase: 'PING', value: 0, unit: 'ms', emptyText: '—', sub: 'warm-up + measured samples' });
         setProgress(0.02, 'Ping / Jitter / Loss মাপা হচ্ছে…', 0);
+        emitAgent('agent-progress', { phase: 'ping', label: 'Measuring ping, jitter and loss…' });
       } else if (phase === 'download') {
         setStep(el.stepPing, 'done');
         setStep(el.stepDownload, 'active');
@@ -687,6 +696,7 @@
         resetGaugePhase('Mbps', 100);
         setGauge({ phase: 'DOWNLOAD', value: 0, unit: 'Mbps', sub: `${evt.streams || 'multi'} stream download` });
         setProgress(0.15, 'Download শুরু হচ্ছে…', 0);
+        emitAgent('agent-progress', { phase: 'download', label: 'Measuring multi-stream download speed…' });
       } else if (phase === 'upload') {
         setStep(el.stepPing, 'done');
         setStep(el.stepDownload, 'done');
@@ -694,6 +704,7 @@
         resetGaugePhase('Mbps', 100);
         setGauge({ phase: 'UPLOAD', value: 0, unit: 'Mbps', sub: 'calibration + adaptive upload' });
         setProgress(0.66, 'Upload calibration চলছে…', 0);
+        emitAgent('agent-progress', { phase: 'upload', label: 'Measuring adaptive upload speed…' });
       }
       return;
     }
@@ -701,6 +712,8 @@
     if (evt.type === 'server' && evt.server) {
       state.server = evt.server;
       updateServerChips(evt.server);
+      const edge = [evt.server.colo, evt.server.city].filter(Boolean).join(' • ');
+      emitAgent('agent-progress', { phase: 'ping', label: `Connected edge: ${edge || evt.server.provider || 'international'}` });
       return;
     }
 
@@ -750,6 +763,7 @@
           `peak ${fmt(evt.peakMbps, 2)} Mbps`, 'good');
         setProgress(0.66, 'Download সম্পন্ন — Upload শুরু হচ্ছে…', elapsed);
         setGauge({ phase: 'DOWNLOAD', value: mbps, unit: 'Mbps', sub: `steady-state ${fmt(mbps, 2)} Mbps` });
+        emitAgent('agent-progress', { phase: 'upload', label: 'Download done — starting upload test…' });
       } else {
         updateStatCard(el.statDlCard, el.statDl, fmt(mbps, 2), el.statDlSub,
           evt.warmup ? 'warm-up (excluded)' : 'live steady window', null);
@@ -1318,7 +1332,7 @@
   async function copyReport() {
     if (!state.result) {
       toast('আগে Start Test চাপুন', 'bad');
-      return;
+      return false;
     }
     const text = buildReport();
     el.reportText.value = text;
@@ -1341,17 +1355,18 @@
     if (ok) {
       el.reportText.hidden = true;
       toast('রিপোর্ট কপি হয়েছে ✓');
-    } else {
-      el.reportText.hidden = false;
-      toast('রিপোর্ট দেখানো হয়েছে — ম্যানুয়ালি কপি করুন', 'bad');
+      return true;
     }
+    el.reportText.hidden = false;
+    toast('রিপোর্ট দেখানো হয়েছে — ম্যানুয়ালি কপি করুন', 'bad');
+    return false;
   }
 
   // ---------------------------------------------------------------------------
   // Stop
   // ---------------------------------------------------------------------------
   function stopTest() {
-    if (!state.busy) return;
+    if (!state.busy) return false;
     if (state.phase === 'speed' && state.tester) {
       try { state.tester.stop(); } catch (_) {}
       el.progressLabel.textContent = 'Stop চাপা হয়েছে — requests বাতিল হচ্ছে…';
@@ -1361,16 +1376,17 @@
       el.progressLabel.textContent = 'অতিরিক্ত চেক বাতিল হচ্ছে…';
       el.btnStop.disabled = true;
     }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
   // Main run
   // ---------------------------------------------------------------------------
   async function startTest(isRefresh) {
-    if (state.busy) return;
+    if (state.busy) return { started: false, reason: 'busy' };
     if (!FT || !FC || !FD) {
       toast('লাইব্রেরি লোড হয়নি — পেজ রিলোড করুন', 'bad');
-      return;
+      return { started: false, reason: 'libs' };
     }
 
     const settings = FC.loadSettings();
@@ -1381,7 +1397,7 @@
     if (!endpoints.length) {
       toast('কোনো endpoint নেই — Settings-এ mode/URL ঠিক করুন', 'bad');
       el.settingsDetails.open = true;
-      return;
+      return { started: false, reason: 'no-endpoints' };
     }
 
     const token = ++state.runToken;
@@ -1390,6 +1406,7 @@
     setBusyUI(true, isRefresh ? 'Full Refresh চলছে…' : 'টেস্ট চলছে…');
     setStatus('busy', isRefresh ? 'Full Refresh চলছে…' : 'টেস্ট চলছে…');
     attachLinkListeners();
+    emitAgent('agent-start', { refresh: !!isRefresh });
 
     const auxCtrl = new AbortController();
     state.auxCtrl = auxCtrl;
@@ -1422,7 +1439,7 @@
         durationMs: 0,
       };
     }
-    if (token !== state.runToken) return;
+    if (token !== state.runToken) return { started: false, reason: 'superseded' };
 
     state.tester = null;
 
@@ -1445,7 +1462,8 @@
       detachLinkListeners();
       state.auxCtrl = null;
       state.phase = 'idle';
-      return;
+      emitAgent('agent-done', { aborted: true, ok: false });
+      return { started: true, aborted: true, snapshot: buildAgentSnapshot() };
     }
 
     finalizeSpeedUI(result);
@@ -1463,7 +1481,7 @@
     const publicPromise = fetchPublicInfo(apiBase, auxCtrl.signal);
 
     const auxResults = await Promise.allSettled([localPromise, hopPromise, publicPromise]);
-    if (token !== state.runToken) return;
+    if (token !== state.runToken) return { started: false, reason: 'superseded' };
 
     state.localBaseline = auxResults[0].status === 'fulfilled' ? auxResults[0].value : null;
     state.localHop = auxResults[1].status === 'fulfilled' ? auxResults[1].value : null;
@@ -1483,7 +1501,79 @@
     setBusyUI(false);
     setStatus(result.ok ? 'ok' : 'bad', result.ok ? 'টেস্ট সম্পন্ন' : 'সমস্যা পাওয়া গেছে');
     toast(result.ok ? 'টেস্ট সম্পন্ন ✓' : 'টেস্ট শেষ — বিস্তারিত দেখুন', result.ok ? 'ok' : 'bad');
+    emitAgent('agent-done', { aborted: false, ok: !!result.ok });
+    return { started: true, aborted: false, snapshot: buildAgentSnapshot() };
   }
+
+  // ---------------------------------------------------------------------------
+  // FR Agent host bridge — on-device, on-demand only
+  // ---------------------------------------------------------------------------
+  function buildAgentSnapshot() {
+    const result = state.result || null;
+    const phases = (result && result.phases) || {};
+    let settings = state.settings;
+    if (!settings && FC && typeof FC.loadSettings === 'function') {
+      try { settings = FC.loadSettings(); } catch (_) { settings = null; }
+    }
+    return {
+      busy: !!state.busy,
+      phase: state.phase,
+      hasResult: !!result,
+      result,
+      server: state.server || (result && result.server) || null,
+      ping: (result && result.ping) || null,
+      download: (result && result.download) || null,
+      upload: (result && result.upload) || null,
+      uploadUnsupported: !!(phases.upload && phases.upload.unsupported),
+      uploadSkipped: !!(phases.upload && phases.upload.skipped),
+      bloat: result ? computeBloat(result) : null,
+      localBaseline: state.localBaseline || null,
+      localHop: state.localHop || null,
+      publicInfo: state.publicInfo || null,
+      packageMbps: num(el.pkgInput ? el.pkgInput.value : null),
+      packageCheck: state.packageCheck || null,
+      diagnostics: Array.isArray(state.diagnostics) ? state.diagnostics.slice() : [],
+      verdict: state.verdict || null,
+      isp: currentIspName(),
+      settings: settings ? {
+        mode: settings.mode,
+        streams: settings.streams,
+        durationSec: settings.durationSec,
+        pingSamples: settings.pingSamples,
+      } : null,
+      reportAvailable: !!result,
+    };
+  }
+
+  function agentSetPackage(mbps) {
+    const n = num(mbps);
+    if (n === null || n <= 0 || n > 100000) {
+      return { ok: false, error: 'invalid-package' };
+    }
+    el.pkgInput.value = String(n);
+    safeStoreSet(PACKAGE_KEY, String(n));
+    if (state.result) recomputeAnalysis();
+    else renderPackageCheck();
+    return {
+      ok: true,
+      packageMbps: n,
+      packageCheck: state.packageCheck || null,
+    };
+  }
+
+  async function agentRunTest() {
+    return startTest(false);
+  }
+
+  window.FRAgentHost = {
+    version: 1,
+    snapshot: buildAgentSnapshot,
+    runTest: agentRunTest,
+    stop: stopTest,
+    setPackage: agentSetPackage,
+    copyReport: copyReport,
+    report: buildReport,
+  };
 
   // ---------------------------------------------------------------------------
   // Init

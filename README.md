@@ -47,6 +47,19 @@ Lightweight, fast, **on-demand** ISP / Router / ONU / Local Line / Bandwidth dia
 - ISP/ASN auto lookup during a test, plus manual **ISP override** (persisted).
 - **Full Refresh** re-runs the full on-demand flow.
 
+### FR Agent (on-device, on-demand chat)
+- Chat-style assistant built into the page (`frontend/agent.js`) — **no external AI API, no chat data leaves the device**.
+- Understands English and Bengali/Banglish commands, for example:
+  - `speed test` / `run speed test` / `স্পিড টেস্ট করো` — runs the on-demand speed test
+  - `result` / `রেজাল্ট` — shows the measured summary
+  - `explain` / `কেন slow` — explains diagnostics with Measured vs Inferred clear
+  - `package 100` / `প্যাকেজ ১০০` — saves your package and compares measured download
+  - `copy report` / `রিপোর্ট কপি` — copies the report
+  - `my isp` / `আমার isp` — shows ISP/edge/settings from the last run
+  - `stop` / `থামাও` — aborts the active test
+- Tests started from the main **Start Test** button report progress/results in the agent chat too.
+- The agent never runs anything on its own; same strictly on-demand rules apply.
+
 ### Brand logo
 - Bundled logo: `frontend/assets/fr-isp-test.png` (legacy `FRISPTest.png` also accepted).
 - `Logo` button lets the user pick a local image (persisted as a data URL when storage allows).
@@ -63,6 +76,7 @@ fr-isp-test/
 │   ├── index.html              # All-in-one app page
 │   ├── styles.css              # Dark responsive UI
 │   ├── app.js                  # UI controller: speed test, diagnostics, report, settings
+│   ├── agent.js                # FR Agent: on-device chat command router
 │   ├── speedtest-engine.js     # On-demand ping/download/upload/bufferbloat engine
 │   ├── speedtest-config.js     # Settings persistence + endpoint resolution
 │   ├── diagnostics.js          # Measured/Inferred logical checks + verdict
@@ -204,5 +218,6 @@ All API endpoints are on-demand and send `Cache-Control: no-store`.
 - No background scanning or telemetry.
 - No startup network requests.
 - Public IP/ISP lookup runs only when you start a test.
+- FR Agent chat is processed locally by deterministic JS rules; chat messages are kept in memory only and are never sent to any server or stored.
 - Endpoint URLs, package value, ISP override, and optional logo are stored locally in `localStorage` only.
 - Speed test uses public endpoints (`speed.cloudflare.com` / `raw.githubusercontent.com`) only when you press **Start Test**.

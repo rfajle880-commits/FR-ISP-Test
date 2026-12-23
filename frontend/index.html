@@ -321,6 +321,38 @@
       <textarea id="reportText" class="report-text" readonly hidden aria-label="Bengali report text"></textarea>
     </section>
 
+    <section class="card agent-card" id="agentCard" aria-labelledby="agentTitle">
+      <div class="card-head">
+        <h2 id="agentTitle">FR Agent</h2>
+        <span class="tag measured">On-device • On-demand</span>
+      </div>
+      <p class="card-sub">English বা বাংলায় লিখুন — যেমন “speed test করো”, “result”, “explain”, “package 100”, “copy report”, “stop”। কোনো চ্যাট ডেটা কোথাও পাঠানো হয় না এবং নিজে থেকে কোনো টেস্ট চলে না।</p>
+      <div class="agent-chat" id="agentChat" role="log" aria-live="polite" aria-relevant="additions text" aria-label="FR Agent conversation">
+        <div class="agent-msg bot">
+          <span class="agent-who">FR Agent</span>
+          <div class="agent-bubble">👋 আমি FR Agent — এই অ্যাপেই অন-ডিমান্ড চলে। “speed test করো” / “run speed test” লিখলে টেস্ট শুরু করব; “result”, “explain”, “package 100”, “copy report”, “stop” — যেকোনোটা লিখুন। কোনো চ্যাট ডেটা কোথাও যায় না, আর আমি নিজে থেকে কিছু চালাই না।</div>
+        </div>
+      </div>
+      <div class="agent-live" id="agentLive" hidden>
+        <i class="agent-live-dot" aria-hidden="true"></i>
+        <span id="agentLiveText"></span>
+      </div>
+      <div class="agent-suggests" id="agentSuggestions" aria-label="Quick commands">
+        <button class="agent-chip" type="button" data-agent-cmd="run speed test" data-needs="idle">▶ Run speed test</button>
+        <button class="agent-chip" type="button" data-agent-cmd="result" data-needs="result" disabled>📊 Result</button>
+        <button class="agent-chip" type="button" data-agent-cmd="explain" data-needs="result" disabled>🧠 Explain</button>
+        <button class="agent-chip" type="button" data-agent-cmd="package 100" data-needs="any">📦 Package 100</button>
+        <button class="agent-chip" type="button" data-agent-cmd="copy report" data-needs="result" disabled>📋 Copy report</button>
+        <button class="agent-chip" type="button" data-agent-cmd="stop" data-needs="busy" disabled>⏹ Stop</button>
+        <button class="agent-chip" type="button" data-agent-cmd="help" data-needs="any">Help</button>
+      </div>
+      <form class="agent-form" id="agentForm" autocomplete="off">
+        <input id="agentInput" class="agent-input" type="text" maxlength="300" placeholder="FR Agent-কে বলুন… (English / বাংলা)" aria-label="Message FR Agent" enterkeyhint="send" />
+        <button id="agentSend" class="btn primary compact" type="submit">Send</button>
+        <button id="agentClear" class="btn ghost compact" type="button" title="Clear chat">Clear</button>
+      </form>
+    </section>
+
     <footer class="footer">
       <strong>FR ISP Test</strong> • vanila HTML/CSS/JS • on-demand only • no background polling • measured ≠ inferred
     </footer>
@@ -333,5 +365,6 @@
   <script src="./diagnostics.js"></script>
   <script src="./brand.js"></script>
   <script src="./app.js"></script>
+  <script src="./agent.js"></script>
 </body>
 </html>

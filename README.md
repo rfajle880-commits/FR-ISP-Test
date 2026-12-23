@@ -1,66 +1,79 @@
 # FR ISP Test
 
-Lightweight, fast, on-demand **ISP / Router / ONU / Local Line / Bandwidth** diagnostic app.
+Lightweight, fast, **on-demand** ISP / Router / ONU / Local Line / Bandwidth diagnostic app.
 
-- **Backend:** FastAPI (Python)
-- **Frontend:** HTML/CSS/JS (mobile-friendly, no framework)
+- **Backend:** FastAPI (Python) — only needed for self-hosted endpoints + optional gateway/ISP probes
+- **Frontend:** vanilla HTML/CSS/JS (mobile-friendly, no framework, no build step)
 - **Android APK:** Capacitor + GitHub Actions
-- **Designed for:** Termux on Android (local run) and public GitHub hosting/build
+- **Designed for:** Termux on Android (local run), browser, and public GitHub hosting/build
 
 ## Key rule: strictly on-demand
+
 - **No auto scan on startup.**
 - **No background polling.**
-- Each button triggers **only its own API endpoint**.
-- Results are labeled as **Measured** or **Heuristic** where appropriate.
+- **No network request on page load** (only local bundled logo/CSS/JS load).
+- `Start Test` runs the international speed test, then optional local/BDIX baseline + gateway/ISP probes when configured.
+- `Stop` aborts all active requests through `AbortController`.
+- Results are labeled as **Measured** or **Inferred/Heuristic** where appropriate.
 
-## Features (on-demand buttons)
-1. **New Setup** (`/api/new-setup`)  
-   Baseline only: gateway, router identity hint, public ISP/IP hint, interfaces.
-2. **Dynamic Setup** (`/api/dynamic-setup`)  
-   Live status only: gateway ping, external ping, public ISP/IP, local bandwidth pressure snapshot.
-3. **ISP Speed Test** (`/api/speed-test?mode=quick`)  
-   Download, upload, ping, jitter, bufferbloat, estimated package tier.
-4. **Router Check** (`/api/router-info`)  
-   Gateway reachability, admin page signal, brand/model heuristic.
-5. **ONU Check** (`/api/onu-check`)  
-   Gateway/ONU candidate reachability and power/line heuristic hints.
-6. **Cable / RJ45 Check** (`/api/cable-check`)  
-   Link speed / error-drop heuristics for local line issues.
-7. **Bandwidth Pressure** (`/api/bandwidth-pressure?window_sec=2`)  
-   Local interface RX/TX usage snapshot.
-8. **Gateway Ping** (`/api/gateway`)  
-   Default gateway IP and ping only.
+## Features (single all-in-one page)
 
-## Report
-- Generates a **Bangla short report** from the tests you actually ran.
-- **One-click Copy Report** button copies the report to clipboard with confirmation.
-- Includes ISP/line, router, ONU, speed/package, Cat5/Cat6/RJ45/adapter hints, bandwidth pressure.
+### International Speed Test
+- **Ping / Jitter / Loss:** sequential small requests with warm-up samples discarded.
+- **Download:** 4–6 parallel streams, cache-busted, steady-state average with warm-up excluded, peak + overall reported.
+- **Upload:** adaptive calibration + measured upload (raw binary or multipart FormData retry).
+- **Bufferbloat:** loaded-latency probes fired while download/upload is saturating the link; idle → loaded delta and grade.
+- **Endpoint modes (Settings):**
+  - `Auto` — Cloudflare APAC → GitHub Raw fallback (+ optional self-hosted backend)
+  - `Cloudflare only` — `speed.cloudflare.com` anycast edge
+  - `GitHub Raw fallback` — download-only fallback
+  - `Self-hosted FastAPI backend` — `/api/st/ping`, `/api/st/download`, `/api/st/upload`, `/api/st/info`
+  - `Custom endpoint URLs` — your own CORS-enabled ping/download/upload URLs
+- Live gauge, throughput/chart data, progress phases, and result details.
 
-## App icon / logo
-The app uses:
-- `/sdcard/Download/FRISPTest.png` (source on Android/Termux)
-- Bundled copy: `frontend/assets/FRISPTest.png`
+### Logical Diagnostics (Inferred from Measured data)
+1. **Router & Charger Health** — RTT spikes, link drop/reconnect events, browser network hints.
+2. **Local Cable & Ping Loss** — local/gateway hop vs upstream loss/jitter when backend is available.
+3. **ONU & Power Clues** — upstream loss/reset clues; optical power/charger voltage are explicitly reported as **not measurable** from a browser/WebView.
+4. **Bandwidth & Routing** — bufferbloat, package ratio, local/BDIX vs international comparison (optional), APAC/SIN edge check.
 
-If the logo is missing in UI, a clean `FR` fallback is shown.
+### Package / Loss Check
+- Enter your ISP package Mbps to compare measured download vs package, with ratio and loss bars.
+- Changing the package value updates diagnostics, verdict, and report immediately.
 
----
+### Summary / Report
+- **Bengali short report** generated only from tests you actually ran.
+- **One-click Copy Report** with confirmation toast (clipboard with textarea fallback).
+- ISP/ASN auto lookup during a test, plus manual **ISP override** (persisted).
+- **Full Refresh** re-runs the full on-demand flow.
+
+### Brand logo
+- Bundled logo: `frontend/assets/fr-isp-test.png` (legacy `FRISPTest.png` also accepted).
+- `Logo` button lets the user pick a local image (persisted as a data URL when storage allows).
+- If no logo loads, a clean inline SVG `FR` fallback is shown — never a broken image icon.
 
 ## Project structure
+
 ```text
 fr-isp-test/
 ├── backend/
-│   ├── main.py
+│   ├── main.py                 # FastAPI API + /api/st/* + static frontend serving
 │   └── requirements.txt
 ├── frontend/
-│   ├── index.html
-│   ├── styles.css
-│   ├── app.js
-│   └── assets/
-│       └── FRISPTest.png
-├── android-config/                  # Overlays applied during APK build
-│   ├── AndroidManifest.xml
+│   ├── index.html              # All-in-one app page
+│   ├── styles.css              # Dark responsive UI
+│   ├── app.js                  # UI controller: speed test, diagnostics, report, settings
+│   ├── speedtest-engine.js     # On-demand ping/download/upload/bufferbloat engine
+│   ├── speedtest-config.js     # Settings persistence + endpoint resolution
+│   ├── diagnostics.js          # Measured/Inferred logical checks + verdict
+│   ├── brand.js                # Logo loader/picker/fallback
+│   ├── assets/
+│   │   ├── fr-isp-test.png
+│   │   └── FRISPTest.png
+│   └── speedtest/index.html    # Legacy route, redirects to ../index.html
+├── android-config/             # Overlays applied during APK build
 │   ├── network_security_config.xml
-│   └── styles.xml
+│   └── ...
 ├── scripts/
 │   ├── run-termux.sh
 │   ├── copy-logo-from-sdcard.sh
@@ -72,21 +85,19 @@ fr-isp-test/
 └── README.md
 ```
 
----
-
-## 1) Run in Termux (Android) - FastAPI + HTML
+## 1) Run in Termux / Linux (FastAPI + Frontend)
 
 ### A. Install packages (one time)
+
 ```bash
 pkg update -y
 pkg upgrade -y
 pkg install -y python git nodejs-lts openssl-tool
-
-# optional but useful for ping/ip tools (usually available)
-pkg install -y iproute2 inetutils
+pkg install -y python-psutil iproute2 inetutils   # useful on Android/Termux
 ```
 
-### B. Go to project and set up Python env
+### B. Set up Python env and start
+
 ```bash
 cd ~/projects/fr-isp-test
 
@@ -95,135 +106,103 @@ source .venv/bin/activate
 
 pip install --upgrade pip
 pip install -r backend/requirements.txt
-```
 
-### C. Copy the official logo (if available)
-```bash
-mkdir -p frontend/assets
-cp /sdcard/Download/FRISPTest.png frontend/assets/FRISPTest.png
-```
-
-> If Termux cannot access `/sdcard`, run once: `termux-setup-storage`
-
-### D. Start the server
-```bash
-cd ~/projects/fr-isp-test
-source .venv/bin/activate
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-Open in browser:
-- http://127.0.0.1:8000
+Open in browser: `http://127.0.0.1:8000`
 
-### E. Quick run script
+Or use the helper script:
+
 ```bash
 chmod +x scripts/run-termux.sh
 ./scripts/run-termux.sh
 ```
 
----
+> On Termux, if `pip install psutil` tries to compile, install `python-psutil` via `pkg` first; `requirements.txt` accepts the installed version.
 
-## 2) Use the APK (frontend) with a local backend
-The APK contains the **UI**. Network diagnostics are performed by the **FastAPI backend**.
+### C. What runs where
+- Frontend files are served by FastAPI at the root URL (`/`).
+- When the page is served by FastAPI, `Auto` mode automatically adds the same-origin self-hosted endpoint and uses `/api/gateway` + `/api/public-ip` for optional diagnostics.
+- Opening the frontend without FastAPI still works for Cloudflare/GitHub speed tests; diagnostics that need the backend report “not measured”.
 
-For full diagnostics on phone:
-1. Run backend in Termux (see above).
+## 2) Android APK (Capacitor)
+
+The APK bundles the **frontend UI**. International speed tests work directly from the WebView; local gateway/self-hosted features require the FastAPI backend.
+
+1. Run the backend in Termux (see above).
 2. Open the FR ISP Test app.
-3. Open **API সেটিংস (Local/Termux)** at the bottom.
-4. Set API Base URL to: `http://127.0.0.1:8000`
-5. Tap **Save**.
-6. Run any on-demand test button.
+3. In **Settings**, set `Endpoint mode` to `Self-hosted FastAPI backend` (or keep `Auto` and fill API base URL).
+4. Set Backend API base URL to `http://127.0.0.1:8000`, tap **Save settings**.
+5. Tap **Start Test**.
 
-You can also point to a backend running on another device in the same LAN, e.g. `http://192.168.0.10:8000`.
+You can also point to a backend on another device in the same LAN, e.g. `http://192.168.0.10:8000`.
 
----
+## 3) GitHub Actions APK build
 
-## 3) Push to a PUBLIC GitHub repository (Termux)
-
-> Replace `YOUR_GITHUB_USERNAME` and repo name if needed.
-
-```bash
-cd ~/projects/fr-isp-test
-
-git init
-git branch -M main
-git add .
-git commit -m "Initial FR ISP Test (FastAPI + on-demand diagnostics + Capacitor APK workflow)"
-
-# Create a PUBLIC repo on GitHub first (named fr-isp-test), then:
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/fr-isp-test.git
-git push -u origin main
-```
-
-### If you use GitHub CLI (`gh`)
-```bash
-pkg install -y gh
-gh auth login
-cd ~/projects/fr-isp-test
-git init
-git add .
-git commit -m "Initial FR ISP Test"
-gh repo create fr-isp-test --public --source=. --remote=origin --push
-```
-
----
-
-## 4) GitHub Actions APK build
-Workflow file: `.github/workflows/build-apk.yml`
+Workflow: `.github/workflows/build-apk.yml`
 
 It will:
 - Install Node + Java + Android SDK
 - Install npm dependencies
-- Create Capacitor Android project (`npx cap add android`) if missing
+- Create the Capacitor Android project (`npx cap add android`) if missing
 - Sync frontend assets
 - Apply Android cleartext/network config overlays
-- Generate launcher icons from `frontend/assets/FRISPTest.png`
-- Build **Debug APK**
-- Upload artifact named **FR-ISP-Test-apk** containing `FR-ISP-Test.apk`
+- Generate launcher icons from the bundled logo
+- Build a **Debug APK**
+- Upload artifact **FR-ISP-Test-apk** containing `FR-ISP-Test.apk`
 
-### Trigger
-- Push to `main` (or manual `workflow_dispatch` from GitHub Actions tab)
+Trigger: push to `main`/`master` or manual `workflow_dispatch`.
 
-### Download APK
-GitHub repo → **Actions** → latest workflow run → **Artifacts** → download `FR-ISP-Test-apk`.
+Download: GitHub repo → **Actions** → latest workflow run → **Artifacts** → `FR-ISP-Test-apk`.
 
----
+## 4) Local APK build (optional, PC/Linux)
 
-## 5) Local APK build (PC/Linux, optional)
 ```bash
 npm install
 npx cap add android
 npx cap sync android
-bash scripts/make-android-icons.sh
 cp android-config/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
-# then merge manifest/network settings as needed
+# merge AndroidManifest cleartext settings as needed
 cd android
 ./gradlew assembleDebug
 ```
 
-The debug APK will be at:
-`android/app/build/outputs/apk/debug/app-debug.apk`
+APK output: `android/app/build/outputs/apk/debug/app-debug.apk`
 
----
+## API endpoints
 
-## API endpoints (all on-demand)
+All API endpoints are on-demand and send `Cache-Control: no-store`.
+
+### Speed-test engine (self-hosted)
+- `GET /api/st/ping` — tiny CORS-friendly latency probe
+- `GET /api/st/info` — edge/server metadata (optional env: `FR_ST_REGION`, `FR_ST_CITY`, `FR_ST_COUNTRY`, `FR_ST_COLO`, `FR_ST_IP`)
+- `GET /api/st/download?bytes=N` — streams N bytes (1 KB–50 MB cap), no cache
+- `POST /api/st/upload` — accepts and discards raw/multipart bytes
+
+### Diagnostics / helpers
 - `GET /api/health`
-- `GET /api/gateway`
+- `GET /api/public-ip` — on-demand public IP/ISP lookup for the report
+- `GET /api/gateway` — gateway IP + gateway ping (used for local-hop clues)
 - `GET /api/router-info`
 - `GET /api/onu-check`
 - `GET /api/cable-check`
 - `GET /api/bandwidth-pressure?window_sec=2`
-- `GET /api/speed-test?mode=quick`
+- `GET /api/speed-test?mode=quick|full` — server-side speed measurement (kept for API compatibility)
 - `GET /api/new-setup`
 - `GET /api/dynamic-setup`
 
-## Notes / honesty about measurements
-- **Measured:** ping/latency, packet loss, download/upload throughput observed by the device, local interface counters.
-- **Heuristic:** router model guess from admin page signals, ONU/internal power/line inference, package tier estimate, ISP-to-router WAN capability proxy.
-- Phones usually cannot read router WAN counters or ONU optical stats directly; the app reports this transparently.
+## Accuracy / honesty notes
+
+- **Measured:** request RTT, jitter, request loss, download/upload bytes & throughput observed by the device, loaded-latency probes, local/gateway ping when backend is available, link online/offline events.
+- **Inferred:** possible weak Wi-Fi/cable/RJ45 issue, ONU/ISP congestion, bufferbloat cause, package ratio diagnosis, routing mismatch.
+- **Not measurable from browser/WebView:** ONU optical power, charger voltage, PPPoE session state, router WAN counters. The app says so explicitly instead of inventing numbers.
+- Speed results are measured over international routing (Cloudflare APAC / configured endpoint) — not BDIX/local cache or ISP-whitelisted CDN speed. Local/BDIX baseline is an optional separate probe.
 
 ## Security / privacy
-- No background scanning.
-- No telemetry sent by the app itself.
-- Speed test uses public endpoints (`speed.cloudflare.com`) only when you click the speed test.
-- Public IP/ISP lookup (ipapi/ipinfo) is used only for New/Dynamic setup actions.
+
+- No background scanning or telemetry.
+- No startup network requests.
+- Public IP/ISP lookup runs only when you start a test.
+- Endpoint URLs, package value, ISP override, and optional logo are stored locally in `localStorage` only.
+- Speed test uses public endpoints (`speed.cloudflare.com` / `raw.githubusercontent.com`) only when you press **Start Test**.

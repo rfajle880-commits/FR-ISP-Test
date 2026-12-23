@@ -1,91 +1,159 @@
 /**
- * FR ISP Test - Frontend
- * Strictly on-demand: no auto scan/polling on startup.
- * Each button triggers ONLY its own endpoint.
+ * FR ISP Test — all-in-one on-demand UI controller
+ * ------------------------------------------------------------
+ * Strictly on-demand:
+ *  - No auto scan or network request on startup.
+ *  - Start / Full Refresh runs the international speed test, then optional
+ *    local/BDIX baseline + gateway/ISP probes when configured.
+ *  - Stop aborts every active request via AbortController.
+ *
+ * Measured vs Inferred is always kept explicit. Browser/WebView cannot
+ * measure ONU optical power, charger voltage or PPPoE state.
  */
 (() => {
   'use strict';
 
-  // ---------- Config ----------
-  const API_BASE = (() => {
-    // When served by FastAPI, same origin. When opened as file (Capacitor/local), fallback to localhost:8000.
-    const o = window.location.origin;
-    if (o && o.startsWith('http')) return o;
-    return 'http://127.0.0.1:8000';
-  })();
-
-  // ---------- State ----------
-  const state = {
-    busy: false,
-    lastAction: null,
-    lastResult: null,
-    apiOk: null,
-    report: {
-      generatedAt: null,
-      gateway: null,
-      router: null,
-      onu: null,
-      cable: null,
-      speed: null,
-      pressure: null,
-      setup: null,      // new-setup or dynamic-setup
-      setupType: null,
-      public: null,
-    },
-  };
-
-  // ---------- Elements ----------
   const $ = (id) => document.getElementById(id);
+  const FT = window.FRSpeedTest;
+  const FC = window.FRSpeedTestConfig;
+  const FD = window.FRDiagnostics;
+
+  // ---------------------------------------------------------------------------
+  // DOM
+  // ---------------------------------------------------------------------------
   const el = {
-    apiDot: $('apiDot'),
-    apiStatusText: $('apiStatusText'),
-    metaGateway: $('metaGateway'),
-    metaIsp: $('metaIsp'),
-    metaLast: $('metaLast'),
-    gaugeDownload: $('gaugeDownload'),
-    gaugeUpload: $('gaugeUpload'),
-    gaugePing: $('gaugePing'),
-    gaugeJitter: $('gaugeJitter'),
-    gaugeBloat: $('gaugeBloat'),
-    resultTitle: $('resultTitle'),
-    resultSubtitle: $('resultSubtitle'),
-    resultBadges: $('resultBadges'),
+    brandLogoWrap: $('brandLogoWrap'),
+    brandLogo: $('brandLogo'),
+    brandLogoFallback: $('brandLogoFallback'),
+    btnLogoPick: $('btnLogoPick'),
+    logoFile: $('logoFile'),
+
+    statusPill: $('statusPill'),
+    statusDot: $('statusDot'),
+    statusText: $('statusText'),
+
+    chipEndpoint: $('chipEndpoint'),
+    chipEdge: $('chipEdge'),
+    chipRoute: $('chipRoute'),
+
+    gaugeStage: $('gaugeStage'),
+    gaugeArc: $('gaugeArc'),
+    gaugeTicks: $('gaugeTicks'),
+    phaseLabel: $('phaseLabel'),
+    liveValue: $('liveValue'),
+    liveUnit: $('liveUnit'),
+    liveSub: $('liveSub'),
+
+    btnStart: $('btnStart'),
+    btnStop: $('btnStop'),
+    progressLabel: $('progressLabel'),
+    elapsedLabel: $('elapsedLabel'),
+    progressBar: $('progressBar'),
+
+    stepPing: $('stepPing'),
+    stepDownload: $('stepDownload'),
+    stepUpload: $('stepUpload'),
+
+    statPingCard: $('statPingCard'),
+    statPing: $('statPing'),
+    statPingSub: $('statPingSub'),
+    statJitterCard: $('statJitterCard'),
+    statJitter: $('statJitter'),
+    statLossCard: $('statLossCard'),
+    statLoss: $('statLoss'),
+    statDlCard: $('statDlCard'),
+    statDl: $('statDl'),
+    statDlSub: $('statDlSub'),
+    statUlCard: $('statUlCard'),
+    statUl: $('statUl'),
+    statUlSub: $('statUlSub'),
+    statBloatCard: $('statBloatCard'),
+    statBloat: $('statBloat'),
+    statBloatSub: $('statBloatSub'),
+
+    packageCard: $('packageCard'),
+    pkgInput: $('pkgInput'),
+    pkgFill: $('pkgFill'),
+    pkgMeasured: $('pkgMeasured'),
+    pkgLossText: $('pkgLossText'),
+    lossFill: $('lossFill'),
+    pkgVerdict: $('pkgVerdict'),
+
     resultBody: $('resultBody'),
-    loading: $('loading'),
-    loadingText: $('loadingText'),
+    resultNote: $('resultNote'),
+    errorList: $('errorList'),
+
+    diagList: $('diagList'),
+
+    settingsDetails: $('settingsDetails'),
+    setMode: $('setMode'),
+    apiBaseRow: $('apiBaseRow'),
+    setApiBase: $('setApiBase'),
+    customRows: $('customRows'),
+    setCustomLabel: $('setCustomLabel'),
+    setCustomPing: $('setCustomPing'),
+    setCustomDownload: $('setCustomDownload'),
+    setCustomUpload: $('setCustomUpload'),
+    setLocalUrl: $('setLocalUrl'),
+    setStreams: $('setStreams'),
+    setDuration: $('setDuration'),
+    setPingSamples: $('setPingSamples'),
+    btnSaveSettings: $('btnSaveSettings'),
+    settingsStatus: $('settingsStatus'),
+
+    summaryTitle: $('summaryTitle'),
+    verdictBadge: $('verdictBadge'),
+    btnEditIsp: $('btnEditIsp'),
+    sumIsp: $('sumIsp'),
+    sumDl: $('sumDl'),
+    sumUl: $('sumUl'),
+    sumPingLoss: $('sumPingLoss'),
+    ispEditor: $('ispEditor'),
+    ispOverrideInput: $('ispOverrideInput'),
+    btnSaveIsp: $('btnSaveIsp'),
+    btnClearIsp: $('btnClearIsp'),
+    verdictLine: $('verdictLine'),
+    btnCopy: $('btnCopy'),
+    btnRefresh: $('btnRefresh'),
     reportText: $('reportText'),
-    reportUpdated: $('reportUpdated'),
-    copyStatus: $('copyStatus'),
-    copyBtnText: $('copyBtnText'),
-    btnCopyReport: $('btnCopyReport'),
+    footer: document.querySelector('.footer'),
   };
 
-  const actionButtons = Array.from(document.querySelectorAll('[data-action]'));
+  const ISP_KEY = 'fr_isp_override_v1';
+  const PACKAGE_KEY = 'fr_package_mbps_v1';
 
-  // ---------- Utilities ----------
-  const nowBn = () => {
-    try {
-      return new Date().toLocaleString('bn-BD', {
-        year: 'numeric', month: 'short', day: 'numeric',
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-        hour12: true,
-      });
-    } catch {
-      return new Date().toLocaleString();
-    }
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+  const state = {
+    settings: null,
+    busy: false,
+    phase: 'idle', // idle | speed | aux
+    result: null,
+    server: null,
+    diagnostics: [],
+    packageCheck: null,
+    verdict: { ok: false, state: 'idle', text: 'টেস্টের জন্য Start চাপুন' },
+    localBaseline: null,
+    localHop: null,
+    publicInfo: null,
+    ispOverride: '',
+    linkEvents: { offlineCount: 0, reconnectCount: 0 },
+    tester: null,
+    auxCtrl: null,
+    runToken: 0,
+    gaugeScale: 100,
+    gaugeUnit: 'Mbps',
+    gaugeMaxSeen: 0,
+    pingRtts: [],
+    toastTimer: null,
   };
 
-  const fmt = (v, digits = 2) => {
-    if (v === null || v === undefined || v === '' || Number.isNaN(Number(v))) return '—';
-    return Number(v).toFixed(digits);
-  };
-  const fmtMs = (v) => (v === null || v === undefined || Number.isNaN(Number(v))) ? '—' : `${Number(v).toFixed(1)} ms`;
-  const fmtPct = (v) => (v === null || v === undefined || Number.isNaN(Number(v))) ? '—' : `${Number(v).toFixed(1)}%`;
-  const safe = (v, fallback = '—') => (v === null || v === undefined || v === '') ? fallback : String(v);
-  const yn = (v, yes = 'হ্যাঁ', no = 'না') => v ? yes : no;
-
+  // ---------------------------------------------------------------------------
+  // Tiny helpers
+  // ---------------------------------------------------------------------------
   function esc(s) {
-    return String(s)
+    return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -93,762 +161,1362 @@
       .replace(/'/g, '&#39;');
   }
 
-  function setApiStatus(kind, text) {
-    el.apiDot.className = 'dot ' + (kind || '');
-    el.apiStatusText.textContent = text;
+  function num(v) {
+    const n = Number(v);
+    return v !== null && v !== '' && Number.isFinite(n) ? n : null;
   }
 
-  function setBusy(busy, label) {
-    state.busy = busy;
-    actionButtons.forEach(btn => {
-      btn.disabled = busy;
-      btn.classList.toggle('running', busy && btn.dataset.action === state.lastAction);
-    });
-    el.loading.classList.toggle('show', busy);
-    el.loadingText.textContent = label || 'চলছে...';
-    setApiStatus(busy ? 'busy' : (state.apiOk ? 'ok' : (state.apiOk === false ? 'err' : '')), busy ? `API: কাজ চলছে...` : (state.apiOk ? 'API: প্রস্তুত' : (state.apiOk === false ? 'API: সংযোগ সমস্যা' : 'API: চেক হয়নি')));
+  function fmt(v, digits = 2) {
+    const n = num(v);
+    if (n === null) return '—';
+    return n.toFixed(digits);
   }
 
-  function setBadges(items) {
-    el.resultBadges.innerHTML = '';
-    items.forEach(it => {
-      const span = document.createElement('span');
-      span.className = `badge ${it.type || 'info'}`;
-      span.textContent = it.text;
-      el.resultBadges.appendChild(span);
-    });
+  function fmtCompact(v, digits = 1) {
+    const n = num(v);
+    if (n === null) return '—';
+    return n.toFixed(digits).replace(/\.0+$/, '');
   }
 
-  function kv(label, value, cls) {
-    return `<div class="kv"><span class="kv-label">${esc(label)}</span><span class="kv-value ${cls || ''}">${esc(value)}</span></div>`;
+  function clamp(v, lo, hi) {
+    return Math.min(hi, Math.max(lo, v));
   }
 
-  function section(title) {
-    return `<div class="section-title">${esc(title)}</div>`;
+  function safeStoreGet(key) {
+    try { return localStorage.getItem(key) || ''; } catch (_) { return ''; }
   }
 
-  function noteBox(text, kind) {
-    if (!text) return '';
-    return `<div class="note-box ${kind || ''}">${esc(text)}</div>`;
+  function safeStoreSet(key, value) {
+    try { localStorage.setItem(key, value); return true; } catch (_) { return false; }
   }
 
-  function list(items) {
-    if (!items || !items.length) return '';
-    return `<ul class="list">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`;
+  function safeStoreRemove(key) {
+    try { localStorage.removeItem(key); } catch (_) {}
   }
 
-  function getActiveApiBase() {
-    const saved = localStorage.getItem('fr_api_base');
-    if (saved && saved.trim()) return saved.trim().replace(/\/+$/, '');
-    return API_BASE;
-  }
-
-  async function apiGet(path) {
-    const url = getActiveApiBase() + path;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 60000);
+  function nowBn() {
     try {
-      const res = await fetch(url, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: ctrl.signal,
-        cache: 'no-store',
+      return new Date().toLocaleString('bn-BD', {
+        year: 'numeric', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: true,
       });
-      const text = await res.text();
-      let data;
-      try { data = JSON.parse(text); } catch { data = { ok: false, raw: text }; }
-      if (!res.ok) {
-        const msg = (data && (data.detail || data.error)) || `HTTP ${res.status}`;
-        throw new Error(msg);
-      }
-      state.apiOk = true;
-      return data;
-    } finally {
-      clearTimeout(timer);
+    } catch (_) {
+      return new Date().toLocaleString();
     }
   }
 
-  function showError(title, err, subtitle) {
-    state.apiOk = false;
-    setApiStatus('err', 'API: সংযোগ সমস্যা');
-    el.resultTitle.textContent = title;
-    el.resultSubtitle.textContent = subtitle || 'রিকোয়েস্টটি সম্পন্ন হয়নি।';
-    setBadges([{ type: 'warn', text: 'ত্রুটি' }]);
-    const msg = (err && err.name === 'AbortError') ? 'সময় শেষ (timeout)। আবার চেষ্টা করুন।' : (err && err.message ? err.message : String(err));
-    el.resultBody.innerHTML = `
-      ${noteBox('এই অ্যাকশনটির জন্য পাঠানো রিকোয়েস্ট ব্যর্থ হয়েছে। অন্য টেস্ট স্বয়ংক্রিয়ভাবে চালানো হয়নি।', 'danger')}
-      ${section('সমস্যা')}
-      <div class="mono">${esc(msg)}</div>
-      ${noteBox('লোকাল FastAPI সার্ভার চালু আছে কিনা দেখুন: http://127.0.0.1:8000 (Termux/PC) বা অ্যাপের bundled backend।', '')}
-    `;
+  function toast(message, kind = 'ok') {
+    const t = $('toast');
+    if (!t) return;
+    t.textContent = message;
+    t.classList.toggle('bad', kind === 'bad');
+    t.classList.add('show');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
   }
 
-  function updateHeaderMeta() {
-    const g = state.report.gateway;
-    if (g && g.gateway_ip) el.metaGateway.textContent = g.gateway_ip;
-    const p = state.report.public;
-    if (p && (p.isp || p.org)) el.metaIsp.textContent = p.isp || p.org;
-    if (state.report.generatedAt) el.metaLast.textContent = state.report.generatedAt;
+  function setStatus(kind, text) {
+    if (!el.statusPill) return;
+    el.statusPill.classList.remove('busy', 'ok', 'bad', 'offline');
+    if (kind) el.statusPill.classList.add(kind);
+    if (el.statusText) el.statusText.textContent = text;
   }
 
-  function updateGaugesFromSpeed(speed) {
-    if (!speed) return;
-    el.gaugeDownload.textContent = fmt(speed.download_mbps, 2);
-    el.gaugeUpload.textContent = fmt(speed.upload_mbps, 2);
-    el.gaugePing.textContent = speed.ping_ms == null ? '—' : Number(speed.ping_ms).toFixed(1);
-    el.gaugeJitter.textContent = speed.jitter_ms == null ? '—' : Number(speed.jitter_ms).toFixed(1);
-    const g = speed.bufferbloat && speed.bufferbloat.grade ? speed.bufferbloat.grade : '—';
-    el.gaugeBloat.textContent = g.replace(/\s*\(.+\)/, '') || '—';
-  }
-  // ---------- Renderers ----------
-  function renderGateway(data) {
-    el.resultTitle.textContent = 'Gateway Ping ফলাফল';
-    el.resultSubtitle.textContent = 'শুধু ডিফল্ট গেটওয়ে (রাউটার) এর IP ও ping চেক করা হয়েছে।';
-    setBadges([{ type: 'measured', text: 'Measured' }, { type: 'info', text: 'শুধু Gateway endpoint' }]);
-
-    const ping = data.gateway_ping || {};
-    const loss = ping.loss_percent;
-    const avg = ping.avg_ms;
-    const quality = (loss === 0 && avg != null && avg <= 5) ? ['ভালো', 'good']
-      : (loss != null && loss <= 20 && avg != null && avg <= 30) ? ['মোটামুটি', 'warn']
-      : (data.ok ? ['সমস্যার সংকেত', 'bad'] : ['পাওয়া যায়নি', 'bad']);
-
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Gateway IP', safe(data.gateway_ip, 'পাওয়া যায়নি'), data.gateway_ip ? '' : 'bad')}
-        ${kv('Ping গড়', fmtMs(avg), avg != null && avg <= 10 ? 'good' : (avg != null ? 'warn' : ''))}
-        ${kv('Jitter (mdev)', fmtMs(ping.jitter_ms))}
-        ${kv('Packet Loss', fmtPct(loss), loss === 0 ? 'good' : (loss != null ? 'bad' : ''))}
-        ${kv('প্যাকেট (Sent/Received)', `${safe(ping.sent, 0)} / ${safe(ping.received, 0)}`)}
-        ${kv('অবস্থা', quality[0], quality[1])}
-      </div>
-      ${section('ব্যাখ্যা')}
-      ${noteBox(data.note || 'গেটওয়ে ping লোকাল রাউটার/ISP-router hop এর নিকটবর্তী সংকেত দেয়।')}
-      ${(avg != null && avg > 15) ? noteBox('গেটওয়ে latency বেশি। এটি Wi-Fi ইন্টারফারেন্স, রাউটার ওভারলোড, বা লোকাল নেটওয়ার্ক সমস্যার সংকেত হতে পারে (Heuristic)।', 'warn') : ''}
-      ${(!data.ok) ? noteBox('ডিফল্ট গেটওয়ে পাওয়া যায়নি। Wi-Fi/LAN সংযোগ বা রাউটার চেক করুন।', 'danger') : ''}
-    `;
+  function setBusyUI(busy, label) {
+    state.busy = !!busy;
+    el.btnStart.disabled = !!busy;
+    el.btnRefresh.disabled = !!busy;
+    if (el.btnCopy) el.btnCopy.disabled = !!busy || !state.result;
+    el.btnStop.disabled = !busy;
+    el.gaugeStage.classList.toggle('testing', !!busy);
+    if (busy) {
+      state.verdict = { ok: false, state: 'busy', text: label || 'টেস্ট চলছে…' };
+      renderSummaryVerdictOnly();
+    }
   }
 
-  function renderRouter(data) {
-    el.resultTitle.textContent = 'Router চেক ফলাফল';
-    el.resultSubtitle.textContent = 'রাউটার গেটওয়ে, reachability এবং অ্যাডমিন পেজ সংকেত দেখা হয়েছে।';
-    setBadges([{ type: 'measured', text: 'Measured' }, { type: 'heuristic', text: 'Heuristic' }]);
-
-    const ping = data.gateway_ping || {};
-    const http = data.http || {};
-    const reachable = !!data.reachable;
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Gateway/Router IP', safe(data.gateway_ip, 'পাওয়া যায়নি'))}
-        ${kv('Reachable', reachable ? 'হ্যাঁ (ping পেয়েছে)' : 'না', reachable ? 'good' : 'bad')}
-        ${kv('Gateway Ping গড়', fmtMs(ping.avg_ms))}
-        ${kv('Packet Loss', fmtPct(ping.loss_percent), (ping.loss_percent === 0) ? 'good' : (ping.loss_percent != null ? 'bad' : ''))}
-        ${kv('HTTP Status', safe(http.status, 'পাওয়া যায়নি'))}
-        ${kv('Router Title/সংকেত', safe(http.title, 'পাওয়া যায়নি'))}
-        ${kv('Server Header', safe(http.server, '—'))}
-      </div>
-      ${section('সম্ভাব্য Router/Brand সংকেত (Heuristic)')}
-      ${data.hints && data.hints.length ? list(data.hints) : noteBox('কোনো নির্দিষ্ট ব্র্যান্ড/মডেল সংকেত পাওয়া যায়নি।', '')}
-      ${!reachable ? noteBox('রাউটার/gateway unreachable। সম্ভাব্য কারণ: রাউটার বন্ধ, পাওয়ার অ্যাডাপ্টার সমস্যা, Wi-Fi ডিসকানেক্ট, বা লোকাল কেবল সমস্যা।', 'danger') : ''}
-      ${section('নোট')}
-      ${noteBox('রাউটার মডেল সবসময় HTTP title থেকে নিশ্চিতভাবে পাওয়া যায় না। এটি Heuristic সংকেত।', 'warn')}
-    `;
+  function setProgress(pct, label, elapsedMs) {
+    el.progressBar.style.width = `${clamp(pct * 100, 0, 100).toFixed(1)}%`;
+    if (label) el.progressLabel.textContent = label;
+    if (elapsedMs !== undefined && elapsedMs !== null) {
+      el.elapsedLabel.textContent = `${(elapsedMs / 1000).toFixed(1)}s`;
+    }
   }
 
-  function renderOnu(data) {
-    el.resultTitle.textContent = 'ONU চেক ফলাফল';
-    el.resultSubtitle.textContent = 'ONU/gateway reachability এবং সম্ভাব্য পাওয়ার/লাইন সংকেত দেখা হয়েছে (Heuristic)।';
-    setBadges([{ type: 'measured', text: 'Measured (ping)' }, { type: 'heuristic', text: 'Heuristic' }]);
+  function setStep(stepEl, cls) {
+    if (!stepEl) return;
+    stepEl.classList.remove('active', 'done', 'err');
+    if (cls) stepEl.classList.add(cls);
+  }
 
-    const ping = data.gateway_ping || {};
-    const gwOk = (ping.received || 0) > 0;
-    const probes = data.onu_candidate_probes || [];
-    const probeLines = probes.map(p => {
-      const ok = (p.received || 0) > 0;
-      return `${p.host}: ${ok ? 'reachable' : 'no response'} (loss ${safe(p.loss_percent, '—')}%, avg ${safe(p.avg_ms, '—')} ms)`;
+  // ---------------------------------------------------------------------------
+  // Gauge
+  // ---------------------------------------------------------------------------
+  const NICE_SCALES = [10, 20, 25, 50, 100, 200, 250, 500, 750, 1000, 2000, 2500, 5000, 10000];
+  const TICK_COUNT = 5;
+
+  function tickPosition(f) {
+    const deg = 150 + 240 * f;
+    const rad = (deg * Math.PI) / 180;
+    return { x: 160 + 104 * Math.cos(rad), y: 160 + 104 * Math.sin(rad) };
+  }
+
+  function initGaugeTicks() {
+    if (!el.gaugeTicks) return;
+    el.gaugeTicks.innerHTML = '';
+    for (let i = 0; i < TICK_COUNT; i++) {
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      const f = i / (TICK_COUNT - 1);
+      const pos = tickPosition(f);
+      text.setAttribute('x', pos.x.toFixed(1));
+      text.setAttribute('y', pos.y.toFixed(1));
+      text.setAttribute('data-f', String(f));
+      el.gaugeTicks.appendChild(text);
+    }
+    updateGaugeTicks(200, 'ms');
+  }
+
+  function tickLabel(value) {
+    if (value >= 1000) return `${Math.round(value / 100) / 10}k`;
+    if (value >= 100) return String(Math.round(value));
+    return fmtCompact(value, 1);
+  }
+
+  function updateGaugeTicks(scale, unit) {
+    if (!el.gaugeTicks) return;
+    const texts = el.gaugeTicks.querySelectorAll('text');
+    texts.forEach((node) => {
+      const f = Number(node.getAttribute('data-f'));
+      node.textContent = tickLabel(scale * f);
+    });
+    if (el.liveSub) {
+      const scaleText = `scale 0–${tickLabel(scale)} ${unit}`;
+      el.liveSub.dataset.scale = scaleText;
+    }
+  }
+
+  function niceScaleFor(value) {
+    const v = Math.max(0, Number(value) || 0);
+    for (let i = 0; i < NICE_SCALES.length; i++) {
+      if (v <= NICE_SCALES[i]) return NICE_SCALES[i];
+    }
+    return Math.ceil(v / 1000) * 1000;
+  }
+
+  function resetGaugePhase(unit, initialScale) {
+    state.gaugeUnit = unit;
+    state.gaugeMaxSeen = 0;
+    state.gaugeScale = initialScale || (unit === 'ms' ? 200 : 100);
+    updateGaugeTicks(state.gaugeScale, unit);
+  }
+
+  function setGauge(opts) {
+    const phase = opts.phase || 'READY';
+    const value = num(opts.value);
+    const unit = opts.unit || state.gaugeUnit;
+
+    if (unit !== state.gaugeUnit) resetGaugePhase(unit);
+    if (value !== null && value > state.gaugeMaxSeen) {
+      state.gaugeMaxSeen = value;
+      const nextScale = niceScaleFor(state.gaugeMaxSeen);
+      if (nextScale !== state.gaugeScale) {
+        state.gaugeScale = nextScale;
+        updateGaugeTicks(state.gaugeScale, unit);
+      }
+    }
+
+    const pct = value === null ? 0 : clamp((value / Math.max(state.gaugeScale, 0.001)) * 100, 0, 100);
+    if (el.gaugeArc) {
+      el.gaugeArc.style.strokeDashoffset = String(100 - pct);
+    }
+    if (el.phaseLabel) el.phaseLabel.textContent = phase;
+    if (el.liveValue) {
+      if (value === null) el.liveValue.textContent = opts.emptyText || '0.00';
+      else if (unit === 'ms') el.liveValue.textContent = value < 100 ? value.toFixed(1) : String(Math.round(value));
+      else el.liveValue.textContent = value >= 1000 ? value.toFixed(1) : value.toFixed(2);
+    }
+    if (el.liveUnit) el.liveUnit.textContent = unit;
+    if (el.liveSub && opts.sub !== undefined) {
+      const scaleText = `scale 0–${tickLabel(state.gaugeScale)} ${unit}`;
+      el.liveSub.textContent = opts.sub ? `${opts.sub} • ${scaleText}` : scaleText;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings
+  // ---------------------------------------------------------------------------
+  function populateForm(settings) {
+    const s = FC.sanitize(settings || {});
+    el.setMode.value = s.mode;
+    el.setApiBase.value = s.apiBase || '';
+    el.setCustomLabel.value = s.custom.label || '';
+    el.setCustomPing.value = s.custom.pingUrl || '';
+    el.setCustomDownload.value = s.custom.downloadUrl || '';
+    el.setCustomUpload.value = s.custom.uploadUrl || '';
+    if (el.setLocalUrl) el.setLocalUrl.value = s.localUrl || '';
+    if (el.setStreams) el.setStreams.value = String(s.streams);
+    if (el.setDuration) el.setDuration.value = String(s.durationSec);
+    if (el.setPingSamples) el.setPingSamples.value = String(s.pingSamples);
+    syncConditionalRows();
+  }
+
+  function readForm() {
+    return {
+      mode: el.setMode.value,
+      apiBase: (el.setApiBase.value || '').trim(),
+      streams: Number(el.setStreams.value),
+      durationSec: Number(el.setDuration.value),
+      pingSamples: Number(el.setPingSamples.value),
+      localUrl: (el.setLocalUrl ? el.setLocalUrl.value : '').trim(),
+      custom: {
+        label: (el.setCustomLabel.value || '').trim(),
+        pingUrl: (el.setCustomPing.value || '').trim(),
+        downloadUrl: (el.setCustomDownload.value || '').trim(),
+        uploadUrl: (el.setCustomUpload.value || '').trim(),
+      },
+    };
+  }
+
+  function syncConditionalRows() {
+    const mode = el.setMode.value;
+    if (el.apiBaseRow) el.apiBaseRow.hidden = !(mode === 'self-hosted' || mode === 'auto');
+    if (el.customRows) el.customRows.hidden = mode !== 'custom';
+  }
+
+  function initSettings() {
+    state.settings = FC.loadSettings();
+    populateForm(state.settings);
+
+    el.setMode.addEventListener('change', () => {
+      syncConditionalRows();
+      updateIdleChips();
     });
 
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Gateway IP', safe(data.gateway_ip, 'পাওয়া যায়নি'))}
-        ${kv('Gateway Reachable', gwOk ? 'হ্যাঁ' : 'না', gwOk ? 'good' : 'bad')}
-        ${kv('Gateway Ping গড়', fmtMs(ping.avg_ms))}
-        ${kv('Gateway Loss', fmtPct(ping.loss_percent), ping.loss_percent === 0 ? 'good' : (ping.loss_percent != null ? 'warn' : ''))}
-        ${kv('সম্ভাব্য ONU IP সাড়া', (data.reachable_onu_candidates && data.reachable_onu_candidates.length) ? data.reachable_onu_candidates.join(', ') : 'না/সনাক্ত নয়')}
-        ${kv('চেক টাইপ', 'Ping/Reachability (অন-ডিমান্ড)')}
-      </div>
-      ${section('ONU/Line সংকেত (Heuristic)')}
-      ${list(data.hints || [])}
-      ${probeLines.length ? `${section('কমন ONU IP probe (Measured)')}${list(probeLines)}` : ''}
-      ${section('নোট')}
-      ${noteBox(data.note || 'ফোন থেকে ONU ইন্টারনাল স্ট্যাটাস সরাসরি পাওয়া যায় না; এটি reachability-ভিত্তিক Heuristic চেক।', 'warn')}
-    `;
-  }
-
-  function renderCable(data) {
-    el.resultTitle.textContent = 'Cable / RJ45 চেক ফলাফল';
-    el.resultSubtitle.textContent = 'লোকাল ইন্টারফেস/লিংক তথ্য এবং error/drop সংকেত দেখা হয়েছে।';
-    setBadges([{ type: 'measured', text: 'Measured (যেখানে পাওয়া গেছে)' }, { type: 'heuristic', text: 'Heuristic' }]);
-
-    const ifaces = data.interfaces || [];
-    const rows = ifaces.filter(i => !i.error).slice(0, 8).map(i => {
-      const addrs = (i.addresses || []).filter(a => a.family === 'IPv4').map(a => a.address).join(', ') || '—';
-      return `${i.name}: ${i.isup ? 'UP' : 'DOWN'}${i.speed_mbps ? `, ${i.speed_mbps} Mbps` : ''}, IPv4: ${addrs}`;
+    el.btnSaveSettings.addEventListener('click', () => {
+      state.settings = FC.saveSettings(readForm());
+      populateForm(state.settings);
+      el.settingsStatus.textContent = 'সেটিংস সেভ হয়েছে ✓';
+      toast('সেটিংস সেভ হয়েছে');
+      updateIdleChips();
     });
 
-    const linkDetails = data.link_details || {};
-    const detailKeys = Object.keys(linkDetails).filter(k => k !== 'sysfs_error');
-    const detailLines = detailKeys.map(k => {
-      const d = linkDetails[k] || {};
-      const parts = [`${k}:`];
-      if (d.operstate) parts.push(`state=${d.operstate}`);
-      if (d.carrier !== undefined) parts.push(`carrier=${d.carrier}`);
-      if (d.speed_mbps !== undefined) parts.push(`speed=${d.speed_mbps}Mbps`);
-      if (d.duplex) parts.push(`duplex=${d.duplex}`);
-      if (d.rx_errors !== undefined) parts.push(`rx_err=${d.rx_errors}`);
-      if (d.rx_dropped !== undefined) parts.push(`rx_drop=${d.rx_dropped}`);
-      if (d.tx_errors !== undefined) parts.push(`tx_err=${d.tx_errors}`);
-      if (d.tx_dropped !== undefined) parts.push(`tx_drop=${d.tx_dropped}`);
-      return parts.join(' ');
+    [el.setApiBase, el.setCustomDownload, el.setLocalUrl].forEach((node) => {
+      if (node) node.addEventListener('change', updateIdleChips);
     });
-
-    const hasIssue = (data.hints || []).some(h => /সমস্যা|কম|error|drop|নেই|down/i.test(h));
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('ইন্টারফেস পাওয়া গেছে', String(ifaces.filter(i=>!i.error).length))}
-        ${kv('ইথারনেট-জাতীয় ইন্টারফেস', String(ifaces.filter(i => /^(eth|usb|rndis|en)/.test(i.name || '')).length))}
-        ${kv('সনাক্ত সমস্যা সংকেত', hasIssue ? 'পাওয়া গেছে' : 'স্পষ্ট নয়', hasIssue ? 'warn' : 'good')}
-        ${kv('চেক মোড', 'On-demand local link heuristic')}
-      </div>
-      ${section('লোকাল লাইন / RJ45 / Adapter সংকেত')}
-      ${list(data.hints || [])}
-      ${rows.length ? `${section('ইন্টারফেস সারসংক্ষেপ (Measured)')}${list(rows)}` : ''}
-      ${detailLines.length ? `${section('লিংক ডিটেইল (Measured)')}${list(detailLines)}` : ''}
-      ${section('নোট')}
-      ${noteBox(data.note || '', 'warn')}
-    `;
   }
 
-  function renderPressure(data) {
-    el.resultTitle.textContent = 'Bandwidth Pressure ফলাফল';
-    el.resultSubtitle.textContent = 'ডিভাইসের লোকাল ইন্টারফেস কাউন্টার থেকে স্বল্প সময়ের ব্যবহার স্ন্যাপশট নেওয়া হয়েছে।';
-    setBadges([{ type: 'measured', text: 'Measured (local counters)' }, { type: 'heuristic', text: 'Heuristic level' }]);
-
-    const total = Number(data.total_mbps || 0);
-    const level = data.pressure_level || '—';
-    const levelClass = total < 1 ? 'good' : (total < 20 ? '' : (total < 80 ? 'warn' : 'bad'));
-
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Download ব্যবহার (RX)', `${fmt(data.rx_mbps, 2)} Mbps`)}
-        ${kv('Upload ব্যবহার (TX)', `${fmt(data.tx_mbps, 2)} Mbps`)}
-        ${kv('মোট ব্যবহার', `${fmt(data.total_mbps, 2)} Mbps`, levelClass)}
-        ${kv('চাপের মাত্রা', safe(level), levelClass)}
-        ${kv('স্যাম্পল উইন্ডো', `${safe(data.window_sec, 2)} সেকেন্ড`)}
-        ${kv('চেক টাইপ', 'On-demand snapshot')}
-      </div>
-      ${section('ব্যাখ্যা')}
-      ${noteBox(data.note || '')}
-      ${total >= 20 ? noteBox('বর্তমানে নেটওয়ার্ক ব্যবহার তুলনামূলক বেশি। একই সময়ে অন্য ডিভাইস/অ্যাপ ব্যবহার থাকলে স্পিড টেস্ট ও ping প্রভাবিত হতে পারে (Heuristic)।', 'warn') : noteBox('এই ডিভাইসে তাৎক্ষণিক চাপ কম দেখাচ্ছে। তবে অন্য ডিভাইসের চাপ এই স্ন্যাপশটে ধরা নাও পড়তে পারে।', '')}
-    `;
-  }
-  function renderSpeed(data) {
-    el.resultTitle.textContent = 'ISP Speed Test ফলাফল';
-    el.resultSubtitle.textContent = 'ডাউনলোড/আপলোড/পিং/জিটার/বাফারব্লোট পরিমাপ করা হয়েছে (অন-ডিমান্ড)।';
-    setBadges([
-      { type: 'measured', text: 'Measured: speed/latency' },
-      { type: 'heuristic', text: 'Heuristic: package/WAN proxy' },
-    ]);
-
-    const dl = Number(data.download_mbps || 0);
-    const ul = Number(data.upload_mbps || 0);
-    const ping = data.ping_ms;
-    const jitter = data.jitter_ms;
-    const loss = data.packet_loss_percent;
-    const bloat = data.bufferbloat || {};
-    const gwPing = data.gateway_ping || {};
-    const extPing = data.external_ping || {};
-
-    const dlClass = dl >= 25 ? 'good' : (dl >= 8 ? 'warn' : 'bad');
-    const pingClass = ping == null ? '' : (ping <= 40 ? 'good' : (ping <= 80 ? 'warn' : 'bad'));
-    const jitterClass = jitter == null ? '' : (jitter <= 15 ? 'good' : (jitter <= 30 ? 'warn' : 'bad'));
-    const lossClass = loss == null ? '' : (loss === 0 ? 'good' : 'bad');
-
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Download', `${fmt(dl, 2)} Mbps`, dlClass)}
-        ${kv('Upload', `${fmt(ul, 2)} Mbps`, ul >= 5 ? 'good' : (ul > 0 ? 'warn' : ''))}
-        ${kv('Ping (External)', fmtMs(ping), pingClass)}
-        ${kv('Jitter', fmtMs(jitter), jitterClass)}
-        ${kv('Packet Loss', fmtPct(loss), lossClass)}
-        ${kv('Bufferbloat', safe(bloat.grade, '—'))}
-        ${kv('Gateway Latency', fmtMs(gwPing.avg_ms), (gwPing.avg_ms != null && gwPing.avg_ms <= 10) ? 'good' : (gwPing.avg_ms != null ? 'warn' : ''))}
-        ${kv('আনুমানিক ISP প্যাকেজ', safe(data.estimated_package, 'অজানা'))}
-      </div>
-
-      ${section('ISP-to-Router লাইন (Proxy/Heuristic)')}
-      ${noteBox(`Gateway latency (device→router): ${fmtMs(gwPing.avg_ms)}. বাস্তব throughput: ${fmt(dl,2)} Mbps down / ${fmt(ul,2)} Mbps up. রাউটারের WAN কাউন্টার ফোন থেকে সরাসরি পড়া না গেলে এই মানগুলো ISP-to-router লাইনের কার্যকর সক্ষমতার প্রক্সি হিসেবে ব্যবহার করুন।`, 'warn')}
-
-      ${section('Bufferbloat বিশ্লেষণ')}
-      <div class="kv-grid">
-        ${kv('লোডের আগে Gateway Ping', fmtMs((data.gateway_ping || {}).avg_ms))}
-        ${kv('লোডের পরে Gateway Ping', fmtMs((data.loaded_gateway_ping || {}).avg_ms))}
-        ${kv('Ping বৃদ্ধি (Delta)', bloat.delta_ms == null ? '—' : `${fmt(bloat.delta_ms, 2)} ms`)}
-        ${kv('গ্রেড', safe(bloat.grade, '—'))}
-      </div>
-      ${noteBox(safe(bloat.note, ''))}
-
-      ${section('External Ping স্যাম্পল (Measured)')}
-      <div class="kv-grid">
-        ${kv('Host', safe(extPing.host, '1.1.1.1'))}
-        ${kv('Avg / Min / Max', `${fmtMs(extPing.avg_ms)} / ${fmtMs(extPing.min_ms)} / ${fmtMs(extPing.max_ms)}`)}
-        ${kv('Jitter (mdev)', fmtMs(extPing.jitter_ms))}
-        ${kv('Loss', fmtPct(extPing.loss_percent), (extPing.loss_percent === 0) ? 'good' : (extPing.loss_percent != null ? 'bad' : ''))}
-      </div>
-
-      ${(data.issues && data.issues.length) ? `${section('সনাক্ত সংকেত / সমস্যা')}${list(data.issues)}` : `${section('সনাক্ত সংকেত / সমস্যা')}${noteBox('এই টেস্টে কোনো স্পষ্ট বড় সমস্যা সংকেত ধরা পড়েনি।', '')}`}
-      ${section('নোট')}
-      ${noteBox(data.note || '')}
-    `;
+  function updateIdleChips() {
+    if (state.busy || state.result) return;
+    const mode = el.setMode.value;
+    const labels = {
+      auto: 'Auto — Cloudflare APAC',
+      cloudflare: 'Cloudflare APAC anycast',
+      github: 'GitHub Raw fallback',
+      'self-hosted': 'Self-hosted FastAPI',
+      custom: 'Custom endpoint',
+    };
+    el.chipEndpoint.textContent = `Endpoint: ${labels[mode] || labels.auto}`;
+    el.chipEdge.textContent = 'Edge: —';
+    el.chipRoute.textContent = 'Route: International';
+    el.chipRoute.classList.remove('warn');
   }
 
-  function renderNewSetup(data) {
-    el.resultTitle.textContent = 'New Setup (বেসলাইন) ফলাফল';
-    el.resultSubtitle.textContent = 'শুধু বেসলাইন তথ্য সংগ্রহ করা হয়েছে। কোনো স্পিড/ONU/কেবল/প্রেশার টেস্ট স্বয়ংক্রিয়ভাবে চালানো হয়নি।';
-    setBadges([{ type: 'measured', text: 'Measured' }, { type: 'heuristic', text: 'Heuristic' }, { type: 'info', text: 'শুধু New Setup endpoint' }]);
-
-    const ping = data.gateway_ping || {};
-    const router = data.router || {};
-    const pub = data.public || {};
-    const ifaces = (data.interfaces || []).filter(i => !i.error).slice(0, 6);
-    const ifaceLines = ifaces.map(i => `${i.name}: ${i.isup ? 'UP' : 'DOWN'}${i.speed_mbps ? `, ${i.speed_mbps} Mbps` : ''}`);
-
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Gateway IP', safe(data.gateway_ip, 'পাওয়া যায়নি'))}
-        ${kv('Gateway Ping', fmtMs(ping.avg_ms))}
-        ${kv('রাউটার Reachable', router.reachable ? 'হ্যাঁ' : 'না', router.reachable ? 'good' : 'warn')}
-        ${kv('রাউটার Title', safe((router.http || {}).title, 'পাওয়া যায়নি'))}
-        ${kv('ISP (Public)', safe(pub.isp || pub.org, 'পাওয়া যায়নি'))}
-        ${kv('Public IP', safe(pub.ip, 'পাওয়া যায়নি'))}
-        ${kv('লোকেশন (আনুমানিক)', [pub.city, pub.country].filter(Boolean).join(', ') || '—')}
-        ${kv('ইন্টারফেস সংখ্যা', String((data.interfaces || []).filter(i=>!i.error).length))}
-      </div>
-      ${section('রাউটার সংকেত (Heuristic)')}
-      ${list((router.hints || []).slice(0, 5))}
-      ${ifaceLines.length ? `${section('নেটওয়ার্ক ইন্টারফেস (Measured)')}${list(ifaceLines)}` : ''}
-      ${section('নোট')}
-      ${noteBox(data.note || '')}
-    `;
+  function initPackageInput() {
+    const saved = safeStoreGet(PACKAGE_KEY);
+    if (saved && num(saved) !== null && Number(saved) > 0) el.pkgInput.value = saved;
+    el.pkgInput.addEventListener('input', () => {
+      const v = num(el.pkgInput.value);
+      if (v !== null && v > 0) safeStoreSet(PACKAGE_KEY, String(v));
+      else safeStoreRemove(PACKAGE_KEY);
+      if (state.result) recomputeAnalysis();
+    });
+    el.pkgInput.addEventListener('blur', () => {
+      const v = num(el.pkgInput.value);
+      if (v !== null && v > 0) el.pkgInput.value = String(v);
+      else el.pkgInput.value = '';
+    });
   }
 
-  function renderDynamicSetup(data) {
-    el.resultTitle.textContent = 'Dynamic Setup (লাইভ অবস্থা) ফলাফল';
-    el.resultSubtitle.textContent = 'শুধু লাইভ latency/pressure/IP তথ্য দেখা হয়েছে। স্পিড টেস্ট চালানো হয়নি।';
-    setBadges([{ type: 'measured', text: 'Measured' }, { type: 'heuristic', text: 'Heuristic' }, { type: 'info', text: 'শুধু Dynamic Setup endpoint' }]);
-
-    const gp = data.gateway_ping || {};
-    const ep = data.external_ping || {};
-    const bp = data.bandwidth_pressure || {};
-    const pub = data.public || {};
-
-    el.resultBody.innerHTML = `
-      <div class="kv-grid">
-        ${kv('Gateway IP', safe(data.gateway_ip, 'পাওয়া যায়নি'))}
-        ${kv('Gateway Ping', fmtMs(gp.avg_ms), (gp.avg_ms != null && gp.avg_ms <= 10) ? 'good' : (gp.avg_ms != null ? 'warn' : ''))}
-        ${kv('External Ping (1.1.1.1)', fmtMs(ep.avg_ms), (ep.avg_ms != null && ep.avg_ms <= 50) ? 'good' : (ep.avg_ms != null ? 'warn' : ''))}
-        ${kv('External Jitter/Loss', `${fmtMs(ep.jitter_ms)} / ${fmtPct(ep.loss_percent)}`)}
-        ${kv('বর্তমান RX/TX', `${fmt(bp.rx_mbps,2)} / ${fmt(bp.tx_mbps,2)} Mbps`)}
-        ${kv('Bandwidth Pressure', safe(bp.pressure_level, '—'))}
-        ${kv('ISP (Public)', safe(pub.isp || pub.org, 'পাওয়া যায়নি'))}
-        ${kv('Public IP', safe(pub.ip, 'পাওয়া যায়নি'))}
-      </div>
-      ${section('ব্যাখ্যা')}
-      ${noteBox('Dynamic Setup লাইভ অবস্থা বোঝার জন্য হালকা চেক চালায়: gateway ping, external ping, public ISP সংকেত এবং লোকাল bandwidth pressure স্ন্যাপশট।', '')}
-      ${noteBox(data.note || '')}
-    `;
-  }
-  // ---------- Report ----------
-  function buildReport() {
-    const r = state.report;
-    const lines = [];
-    const t = r.generatedAt || nowBn();
-
-    lines.push('FR ISP Test - শর্ট রিপোর্ট');
-    lines.push(`সময়: ${t}`);
-    lines.push(`রিপোর্ট মোড: On-demand (শুধু ক্লিক করা টেস্টের ফলাফল)`);
-    lines.push('');
-
-    // ISP / Line
-    const pub = r.public || (r.setup && r.setup.public) || (r.speed && r.speed.public) || null;
-    const ispName = (pub && (pub.isp || pub.org)) || 'পাওয়া যায়নি/টেস্ট হয়নি';
-    const publicIp = (pub && pub.ip) || '—';
-    lines.push('[সংযোগ/ISP তথ্য]');
-    lines.push(`ISP নাম / লাইন প্রোভাইডার (Heuristic): ${ispName}`);
-    lines.push(`Public IP (Measured, যদি থাকে): ${publicIp}`);
-    if (pub && (pub.city || pub.country)) {
-      lines.push(`লোকেশন সংকেত (Heuristic): ${[pub.city, pub.country].filter(Boolean).join(', ')}`);
-    }
-    lines.push('');
-
-    // Router
-    const gw = r.gateway || (r.setup && { gateway_ip: r.setup.gateway_ip, gateway_ping: r.setup.gateway_ping }) || (r.router && { gateway_ip: r.router.gateway_ip, gateway_ping: r.router.gateway_ping }) || null;
-    const router = r.router || (r.setup && r.setup.router) || null;
-    lines.push('[Router / Gateway অবস্থা]');
-    lines.push(`Default Gateway IP (Measured): ${(gw && gw.gateway_ip) || 'পাওয়া যায়নি/টেস্ট হয়নি'}`);
-    if (gw && gw.gateway_ping) {
-      const gp = gw.gateway_ping;
-      lines.push(`Gateway Ping (Measured): avg ${safe(gp.avg_ms, '—')} ms, jitter ${safe(gp.jitter_ms, '—')} ms, loss ${safe(gp.loss_percent, '—')}%`);
-    } else {
-      lines.push('Gateway Ping (Measured): টেস্ট হয়নি');
-    }
-    if (router) {
-      const rhttp = router.http || {};
-      const modelHint = (router.hints || []).find(h => /মডেল|ব্র্যান্ড|ফার্মওয়্যার/i.test(h)) || 'স্পষ্ট সংকেত পাওয়া যায়নি';
-      lines.push(`Router Reachable (Measured): ${router.reachable ? 'হ্যাঁ' : 'না'}`);
-      lines.push(`Router Info (Heuristic): ${rhttp.title || rhttp.server || 'পাওয়া যায়নি'}`);
-      lines.push(`Router Model/Brand সংকেত (Heuristic): ${modelHint}`);
-    } else {
-      lines.push('Router বিস্তারিত: টেস্ট হয়নি');
-    }
-    lines.push('');
-
-    // ONU
-    lines.push('[ONU অবস্থা]');
-    if (r.onu) {
-      const gp = r.onu.gateway_ping || {};
-      const gwOk = (gp.received || 0) > 0;
-      lines.push(`ONU/Gateway Reachability (Measured): ${gwOk ? 'Gateway reachable' : 'Gateway unreachable'}`);
-      if (r.onu.reachable_onu_candidates && r.onu.reachable_onu_candidates.length) {
-        lines.push(`সম্ভাব্য ONU IP (Heuristic): ${r.onu.reachable_onu_candidates.join(', ')}`);
-      } else {
-        lines.push('সম্ভাব্য ONU IP (Heuristic): আলাদা ONU IP সাড়া দেয়নি/ব্রিজ মোড হতে পারে');
-      }
-      const onuHint = (r.onu.hints || [])[0] || '—';
-      lines.push(`ONU/Power সংকেত (Heuristic): ${onuHint}`);
-    } else {
-      lines.push('ONU চেক: টেস্ট হয়নি');
-    }
-    lines.push('');
-
-    // Speed / Package
-    lines.push('[স্পিড ও প্যাকেজ]');
-    if (r.speed) {
-      const s = r.speed;
-      lines.push(`Download (Measured): ${fmt(s.download_mbps, 2)} Mbps`);
-      lines.push(`Upload (Measured): ${fmt(s.upload_mbps, 2)} Mbps`);
-      lines.push(`Ping (Measured): ${safe(s.ping_ms, '—')} ms`);
-      lines.push(`Jitter (Measured): ${safe(s.jitter_ms, '—')} ms`);
-      lines.push(`Packet Loss (Measured): ${safe(s.packet_loss_percent, '—')}%`);
-      lines.push(`Bufferbloat (Measured/Heuristic): ${safe((s.bufferbloat || {}).grade, '—')} (delta ${safe((s.bufferbloat || {}).delta_ms, '—')} ms)`);
-      lines.push(`আনুমানিক প্যাকেজ (Heuristic): ${safe(s.estimated_package, '—')}`);
-      const gp = s.gateway_ping || {};
-      lines.push(`Gateway Latency proxy (Measured): ${safe(gp.avg_ms, '—')} ms`);
-    } else {
-      lines.push('স্পিড টেস্ট: টেস্ট হয়নি');
-    }
-    lines.push('');
-
-    // Cable / Adapter
-    lines.push('[লোকাল লাইন / Cat5-Cat6 / RJ45 / Adapter]');
-    if (r.cable) {
-      const hints = r.cable.hints || [];
-      lines.push(`Cable/Link চেক (Measured/Heuristic): ${hints.length ? hints[0] : 'তথ্য নেই'}`);
-      if (hints.length > 1) {
-        hints.slice(1, 4).forEach(h => lines.push(`- ${h}`));
-      }
-    } else {
-      lines.push('Cable/RJ45 চেক: টেস্ট হয়নি');
-    }
-    // adapter hint from router/onu
-    if (router && !router.reachable) {
-      lines.push('- Router power adapter/পাওয়ার সমস্যা সম্ভাব্য (Heuristic)।');
-    }
-    if (r.onu && r.onu.gateway_ping && (r.onu.gateway_ping.received || 0) === 0) {
-      lines.push('- ONU/Router power বা লাইন ডিসকানেক্ট সম্ভাব্য (Heuristic)।');
-    }
-    lines.push('');
-
-    // Bandwidth pressure
-    lines.push('[Bandwidth Pressure]');
-    if (r.pressure) {
-      lines.push(`বর্তমান ব্যবহার (Measured): RX ${fmt(r.pressure.rx_mbps,2)} Mbps, TX ${fmt(r.pressure.tx_mbps,2)} Mbps, Total ${fmt(r.pressure.total_mbps,2)} Mbps`);
-      lines.push(`চাপের মাত্রা (Heuristic): ${safe(r.pressure.pressure_level, '—')}`);
-    } else if (r.setupType === 'dynamic-setup' && r.setup && r.setup.bandwidth_pressure) {
-      const bp = r.setup.bandwidth_pressure;
-      lines.push(`বর্তমান ব্যবহার (Measured): RX ${fmt(bp.rx_mbps,2)} Mbps, TX ${fmt(bp.tx_mbps,2)} Mbps, Total ${fmt(bp.total_mbps,2)} Mbps`);
-      lines.push(`চাপের মাত্রা (Heuristic): ${safe(bp.pressure_level, '—')}`);
-    } else {
-      lines.push('Bandwidth pressure: টেস্ট হয়নি');
-    }
-    lines.push('');
-
-    // Summary / Issues
-    lines.push('[সারসংক্ষেপ]');
-    const issues = [];
-    if (r.speed && r.speed.issues && r.speed.issues.length) issues.push(...r.speed.issues);
-    if (router && router.reachable === false) issues.push('রাউটার/gateway unreachable।');
-    if (r.cable && (r.cable.hints || []).some(h => /error|drop|কম|নেই|down|সমস্যা/i.test(h))) issues.push('লোকাল কেবল/RJ45/লিংক সমস্যার সংকেত আছে।');
-    if (!issues.length) {
-      if (r.speed || r.router || r.onu || r.cable || r.pressure || r.setup) {
-        lines.push('- বড় কোনো সমস্যা সংকেত সনাক্ত হয়নি (যে টেস্টগুলো চালানো হয়েছে তার ভিত্তিতে)।');
-      } else {
-        lines.push('- এখনো কোনো টেস্ট চালানো হয়নি।');
-      }
-    } else {
-      issues.slice(0, 6).forEach(i => lines.push(`- ${i}`));
-    }
-    lines.push('');
-    lines.push('নোট: কিছু ফলাফল ফোন থেকে সীমিত অ্যাক্সেসের কারণে Heuristic। নিশ্চিত করতে রাউটার/ONU অ্যাডমিন প্যানেল, কেবল টেস্টার বা ISP সাপোর্ট দিয়ে ক্রস-চেক করুন।');
-
-    return lines.join('\n');
-  }
-
-  function refreshReport() {
-    el.reportText.value = buildReport();
-    if (state.report.generatedAt) {
-      el.reportUpdated.textContent = `আপডেট: ${state.report.generatedAt}`;
-    }
-  }
-
-  function markReportUpdated() {
-    state.report.generatedAt = nowBn();
-    updateHeaderMeta();
-    refreshReport();
-  }
-  // ---------- Actions (strictly isolated, one endpoint per action) ----------
-  const ACTIONS = {
-    'gateway': {
-      label: 'Gateway Ping',
-      path: '/api/gateway',
-      run: renderGateway,
-      onData: (d) => { state.report.gateway = d; },
-    },
-    'router-info': {
-      label: 'Router চেক',
-      path: '/api/router-info',
-      run: renderRouter,
-      onData: (d) => { state.report.router = d; state.report.gateway = { gateway_ip: d.gateway_ip, gateway_ping: d.gateway_ping }; },
-    },
-    'onu-check': {
-      label: 'ONU চেক',
-      path: '/api/onu-check',
-      run: renderOnu,
-      onData: (d) => { state.report.onu = d; state.report.gateway = { gateway_ip: d.gateway_ip, gateway_ping: d.gateway_ping }; },
-    },
-    'cable-check': {
-      label: 'Cable / RJ45 চেক',
-      path: '/api/cable-check',
-      run: renderCable,
-      onData: (d) => { state.report.cable = d; },
-    },
-    'bandwidth-pressure': {
-      label: 'Bandwidth Pressure',
-      path: '/api/bandwidth-pressure?window_sec=2',
-      run: renderPressure,
-      onData: (d) => { state.report.pressure = d; },
-    },
-    'speed-test': {
-      label: 'ISP Speed Test',
-      path: '/api/speed-test?mode=quick',
-      run: renderSpeed,
-      onData: (d) => {
-        state.report.speed = d;
-        state.report.gateway = { gateway_ip: d.gateway_ip, gateway_ping: d.gateway_ping };
-        updateGaugesFromSpeed(d);
-      },
-    },
-    'new-setup': {
-      label: 'New Setup',
-      path: '/api/new-setup',
-      run: renderNewSetup,
-      onData: (d) => {
-        state.report.setup = d;
-        state.report.setupType = 'new-setup';
-        state.report.gateway = { gateway_ip: d.gateway_ip, gateway_ping: d.gateway_ping };
-        state.report.router = d.router;
-        state.report.public = d.public;
-      },
-    },
-    'dynamic-setup': {
-      label: 'Dynamic Setup',
-      path: '/api/dynamic-setup',
-      run: renderDynamicSetup,
-      onData: (d) => {
-        state.report.setup = d;
-        state.report.setupType = 'dynamic-setup';
-        state.report.gateway = { gateway_ip: d.gateway_ip, gateway_ping: d.gateway_ping };
-        state.report.public = d.public;
-        // store pressure snapshot from dynamic setup (but do not overwrite standalone pressure test label in report logic; we keep it in setup)
-      },
-    },
-  };
-
-  async function runAction(actionKey) {
-    const action = ACTIONS[actionKey];
-    if (!action || state.busy) return;
-
-    // Strict isolation: only this action runs.
-    state.lastAction = actionKey;
-    setBusy(true, `${action.label} চলছে...`);
-    el.resultSubtitle.textContent = 'রিকোয়েস্ট পাঠানো হয়েছে, অনুগ্রহ করে অপেক্ষা করুন...';
-    setBadges([{ type: 'info', text: 'On-demand' }, { type: 'info', text: action.label }]);
-
+  // ---------------------------------------------------------------------------
+  // Brand logo
+  // ---------------------------------------------------------------------------
+  async function initBrand() {
+    const els = {
+      img: el.brandLogo,
+      fallback: el.brandLogoFallback,
+      wrap: el.brandLogoWrap,
+    };
     try {
-      const data = await apiGet(action.path);
-      state.lastResult = { action: actionKey, data, at: new Date().toISOString() };
-      state.apiOk = true;
-      setApiStatus('ok', 'API: প্রস্তুত');
-
-      // Store only this action's data
-      try { action.onData(data); } catch (e) { console.warn('state update error', e); }
-
-      // Render only this action's result
-      action.run(data);
-
-      markReportUpdated();
-      el.metaLast.textContent = state.report.generatedAt;
-    } catch (err) {
-      console.error(err);
-      showError(`${action.label} ব্যর্থ`, err, 'শুধু এই টেস্টের রিকোয়েস্টটি ব্যর্থ হয়েছে।');
-    } finally {
-      setBusy(false);
-      // clear running marker
-      actionButtons.forEach(btn => btn.classList.toggle('running', false));
-      if (state.apiOk) setApiStatus('ok', 'API: প্রস্তুত');
+      if (typeof window.loadBrandLogo === 'function') await window.loadBrandLogo(els);
+    } catch (e) {
+      console.warn('[FR ISP Test] logo load failed', e);
+    }
+    if (el.btnLogoPick && el.logoFile) {
+      el.btnLogoPick.addEventListener('click', () => el.logoFile.click());
+      if (window.FRBrand && typeof window.FRBrand.setupLogoPicker === 'function') {
+        window.FRBrand.setupLogoPicker(el.logoFile, els, (msg, kind) => toast(msg, kind === 'bad' ? 'bad' : 'ok'));
+      }
     }
   }
 
-  // ---------- Copy report ----------
-  async function copyReport() {
-    const text = el.reportText.value || '';
-    el.copyStatus.textContent = '';
-    el.copyStatus.className = 'copy-status';
+  // ---------------------------------------------------------------------------
+  // ISP override
+  // ---------------------------------------------------------------------------
+  function loadIspOverride() {
+    state.ispOverride = safeStoreGet(ISP_KEY).trim();
+    if (el.ispOverrideInput) el.ispOverrideInput.value = state.ispOverride;
+  }
 
-    if (!text.trim()) {
-      el.copyStatus.textContent = 'রিপোর্ট খালি। আগে কোনো টেস্ট চালান।';
-      el.copyStatus.classList.add('err');
+  function formatPublicIsp(info) {
+    if (!info || !info.ok) return '';
+    const parts = [];
+    if (info.isp) parts.push(String(info.isp).trim());
+    if (info.asn) {
+      const asn = String(info.asn).trim();
+      const already = parts.join(' ').toUpperCase().includes(asn.toUpperCase());
+      if (!already) parts.push(asn);
+    }
+    if (parts.length) return parts.join(' / ');
+    if (info.ip) return info.ip;
+    return '';
+  }
+
+  function currentIspName() {
+    if (state.ispOverride) return state.ispOverride;
+    const fromPublic = formatPublicIsp(state.publicInfo);
+    if (fromPublic) return fromPublic;
+    if (state.server) {
+      const parts = [state.server.provider, state.server.colo].filter(Boolean);
+      if (parts.length) return parts.join(' • ');
+    }
+    return '—';
+  }
+
+  function initIspEditor() {
+    loadIspOverride();
+    el.btnEditIsp.addEventListener('click', () => {
+      el.ispEditor.hidden = !el.ispEditor.hidden;
+      if (!el.ispEditor.hidden) {
+        el.ispOverrideInput.value = state.ispOverride;
+        el.ispOverrideInput.focus();
+      }
+    });
+    el.btnSaveIsp.addEventListener('click', () => {
+      const v = (el.ispOverrideInput.value || '').trim().slice(0, 80);
+      state.ispOverride = v;
+      if (v) safeStoreSet(ISP_KEY, v);
+      else safeStoreRemove(ISP_KEY);
+      el.ispEditor.hidden = true;
+      renderIspAndReport();
+      toast(v ? 'ISP নাম সেভ হয়েছে' : 'Auto ISP lookup ব্যবহার হবে');
+    });
+    el.btnClearIsp.addEventListener('click', () => {
+      state.ispOverride = '';
+      safeStoreRemove(ISP_KEY);
+      el.ispOverrideInput.value = '';
+      el.ispEditor.hidden = true;
+      renderIspAndReport();
+      toast('Auto ISP lookup ব্যবহার হবে');
+    });
+    el.ispOverrideInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        el.btnSaveIsp.click();
+      }
+    });
+  }
+
+  function renderIspAndReport() {
+    if (el.sumIsp) el.sumIsp.textContent = currentIspName();
+    renderReport();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Network hints + link event tracking
+  // ---------------------------------------------------------------------------
+  function netInfoSnapshot() {
+    try {
+      const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      if (!c) return {};
+      return {
+        effectiveType: c.effectiveType || null,
+        rtt: c.rtt !== undefined ? c.rtt : null,
+        saveData: !!c.saveData,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function onOffline() {
+    if (state.phase !== 'speed') return;
+    state.linkEvents.offlineCount += 1;
+  }
+
+  function onOnline() {
+    if (state.phase !== 'speed') return;
+    if (state.linkEvents.offlineCount > 0) state.linkEvents.reconnectCount += 1;
+  }
+
+  function attachLinkListeners() {
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+  }
+
+  function detachLinkListeners() {
+    window.removeEventListener('offline', onOffline);
+    window.removeEventListener('online', onOnline);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering — live / final speed
+  // ---------------------------------------------------------------------------
+  function resetRunUI() {
+    state.result = null;
+    state.server = null;
+    state.diagnostics = [];
+    state.packageCheck = null;
+    state.localBaseline = null;
+    state.localHop = null;
+    state.publicInfo = null;
+    state.linkEvents = { offlineCount: 0, reconnectCount: 0 };
+    state.pingRtts = [];
+
+    el.btnCopy.disabled = true;
+    el.reportText.hidden = true;
+    el.reportText.value = '';
+
+    el.chipEndpoint.textContent = 'Endpoint: resolving…';
+    el.chipEdge.textContent = 'Edge: —';
+    el.chipRoute.textContent = 'Route: International';
+    el.chipRoute.classList.remove('warn');
+
+    el.stepPing.classList.remove('active', 'done', 'err');
+    el.stepDownload.classList.remove('active', 'done', 'err');
+    el.stepUpload.classList.remove('active', 'done', 'err');
+
+    [
+      [el.statPingCard, el.statPing, '—', el.statPingSub, 'min — ms'],
+      [el.statJitterCard, el.statJitter, '—', null, null],
+      [el.statLossCard, el.statLoss, '—', null, null],
+      [el.statDlCard, el.statDl, '—', el.statDlSub, 'steady-state'],
+      [el.statUlCard, el.statUl, '—', el.statUlSub, 'adaptive'],
+      [el.statBloatCard, el.statBloat, '—', el.statBloatSub, 'idle → loaded'],
+    ].forEach(([card, valueEl, val, subEl, sub]) => {
+      valueEl.textContent = val;
+      if (subEl && sub !== null) subEl.textContent = sub;
+      if (card) card.classList.remove('good', 'warn', 'bad');
+    });
+
+    el.elapsedLabel.textContent = '0.0s';
+    setProgress(0, 'প্রস্তুত হচ্ছে…', 0);
+    resetGaugePhase('Mbps', 100);
+    setGauge({ phase: 'READY', value: 0, unit: 'Mbps', sub: 'Start চাপলে টেস্ট শুরু হবে' });
+
+    el.resultBody.innerHTML = '<p class="muted-note">টেস্ট চলছে — ফলাফল শেষে এখানে দেখাবে।</p>';
+    el.resultNote.textContent = 'ফলাফল আন্তর্জাতিক রাউটিং ধরে মাপা হবে — BDIX/লোকাল ক্যাশ বা ISP-হোয়াইটলিস্টেড CDN স্পিড নয়।';
+    el.resultNote.classList.remove('warn');
+    el.errorList.hidden = true;
+    el.errorList.innerHTML = '';
+    el.diagList.innerHTML = '<p class="muted-note">টেস্ট শেষ হলে ৪টি logical check এখানে দেখাবে।</p>';
+    renderPackageCheck();
+  }
+
+  function updateStatCard(card, valueEl, text, subEl, sub, cls) {
+    if (valueEl) valueEl.textContent = text;
+    if (subEl && sub !== undefined) subEl.textContent = sub;
+    if (card) {
+      card.classList.remove('good', 'warn', 'bad');
+      if (cls) card.classList.add(cls);
+    }
+  }
+
+  function computeBloat(result) {
+    const ping = result && result.ping;
+    const idle = num(ping && ping.avgMs);
+    if (idle === null) return null;
+    const candidates = [
+      num(result.download && result.download.loadedPingMs),
+      num(result.upload && result.upload.loadedPingMs),
+    ].filter((v) => v !== null);
+    if (!candidates.length) return null;
+    const loaded = Math.max.apply(null, candidates);
+    const delta = Math.max(0, loaded - idle);
+    let grade = 'A';
+    if (delta > 120) grade = 'F';
+    else if (delta > 60) grade = 'D';
+    else if (delta > 30) grade = 'C';
+    else if (delta > 15) grade = 'B';
+    return { idle, loaded, delta, grade };
+  }
+
+  function handleEngineEvent(evt) {
+    if (!evt) return;
+
+    if (evt.type === 'start') {
+      const ep = (evt.endpoints && evt.endpoints[0]) || null;
+      if (ep) el.chipEndpoint.textContent = `Endpoint: ${ep.label}`;
       return;
     }
 
-    // Try modern clipboard first
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        showCopySuccess();
+    if (evt.type === 'phase') {
+      const phase = evt.phase;
+      if (evt.status === 'fallback') {
+        setProgress(
+          phase === 'download' ? 0.18 : 0.68,
+          `${phase === 'download' ? 'Download' : 'Upload'} fallback: ${evt.endpoint || evt.endpointId}`,
+          undefined
+        );
+        if (phase === 'download') el.chipEndpoint.textContent = `Endpoint: ${evt.endpoint || evt.endpointId}`;
         return;
       }
-    } catch (_) {
-      // fallback below
-    }
+      if (evt.status !== 'start') return;
 
-    // Fallback for WebView/older browsers
-    try {
-      const ta = el.reportText;
-      ta.removeAttribute('readonly');
-      ta.select();
-      ta.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy');
-      ta.setAttribute('readonly', 'readonly');
-      ta.blur();
-      window.getSelection && window.getSelection().removeAllRanges && window.getSelection().removeAllRanges();
-      if (ok) {
-        showCopySuccess();
-      } else {
-        throw new Error('copy command failed');
+      if (phase === 'ping') {
+        setStep(el.stepPing, 'active');
+        setStep(el.stepDownload, '');
+        setStep(el.stepUpload, '');
+        resetGaugePhase('ms', 200);
+        setGauge({ phase: 'PING', value: 0, unit: 'ms', emptyText: '—', sub: 'warm-up + measured samples' });
+        setProgress(0.02, 'Ping / Jitter / Loss মাপা হচ্ছে…', 0);
+      } else if (phase === 'download') {
+        setStep(el.stepPing, 'done');
+        setStep(el.stepDownload, 'active');
+        setStep(el.stepUpload, '');
+        resetGaugePhase('Mbps', 100);
+        setGauge({ phase: 'DOWNLOAD', value: 0, unit: 'Mbps', sub: `${evt.streams || 'multi'} stream download` });
+        setProgress(0.15, 'Download শুরু হচ্ছে…', 0);
+      } else if (phase === 'upload') {
+        setStep(el.stepPing, 'done');
+        setStep(el.stepDownload, 'done');
+        setStep(el.stepUpload, 'active');
+        resetGaugePhase('Mbps', 100);
+        setGauge({ phase: 'UPLOAD', value: 0, unit: 'Mbps', sub: 'calibration + adaptive upload' });
+        setProgress(0.66, 'Upload calibration চলছে…', 0);
       }
-    } catch (err) {
-      el.copyStatus.textContent = 'কপি করা যায়নি। রিপোর্ট টেক্সট ম্যানুয়ালি সিলেক্ট করে কপি করুন।';
-      el.copyStatus.classList.add('err');
+      return;
+    }
+
+    if (evt.type === 'server' && evt.server) {
+      state.server = evt.server;
+      updateServerChips(evt.server);
+      return;
+    }
+
+    if (evt.type === 'ping') {
+      const rtt = num(evt.rtt);
+      if (rtt !== null) state.pingRtts.push(rtt);
+      const arr = state.pingRtts;
+      const avg = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+      const min = arr.length ? Math.min.apply(null, arr) : null;
+      const max = arr.length ? Math.max.apply(null, arr) : null;
+      let jitter = null;
+      if (arr.length >= 2) {
+        let sum = 0;
+        for (let i = 1; i < arr.length; i++) sum += Math.abs(arr[i] - arr[i - 1]);
+        jitter = sum / (arr.length - 1);
+      }
+      const loss = num(evt.lossPercent);
+      updateStatCard(el.statPingCard, el.statPing, rtt !== null ? fmt(avg, 1) : '—',
+        el.statPingSub,
+        arr.length ? `min ${fmt(min, 1)} • max ${fmt(max, 1)} ms` : 'waiting for sample',
+        rtt !== null && avg !== null && avg > 150 ? 'warn' : (arr.length ? 'good' : null));
+      updateStatCard(el.statJitterCard, el.statJitter, fmt(jitter, 1), null, null,
+        jitter !== null && jitter >= 30 ? 'warn' : (arr.length >= 3 ? 'good' : null));
+      updateStatCard(el.statLossCard, el.statLoss, fmt(loss, 1), null, null,
+        loss !== null && loss >= 2 ? 'bad' : (loss !== null && loss >= 1 ? 'warn' : (loss !== null ? 'good' : null)));
+      const frac = evt.total ? evt.index / evt.total : 0;
+      setProgress(0.02 + 0.13 * clamp(frac, 0, 1),
+        rtt !== null
+          ? `Ping sample ${evt.index}/${evt.total} — ${fmt(rtt, 1)} ms`
+          : `Ping sample ${evt.index}/${evt.total} — failed`,
+        undefined);
+      if (rtt !== null) {
+        setGauge({ phase: 'PING', value: rtt, unit: 'ms',
+          sub: `sample ${evt.index}/${evt.total} • avg ${fmt(avg, 1)} ms` });
+      } else {
+        setGauge({ phase: 'PING', value: null, unit: 'ms', emptyText: '—', sub: 'request failed / timeout' });
+      }
+      return;
+    }
+
+    if (evt.type === 'download') {
+      const mbps = num(evt.mbps);
+      const duration = Math.max(1, num(evt.durationMs) || 8000);
+      const elapsed = Math.max(0, num(evt.elapsedMs) || 0);
+      if (evt.done) {
+        updateStatCard(el.statDlCard, el.statDl, fmt(mbps, 2), el.statDlSub,
+          `peak ${fmt(evt.peakMbps, 2)} Mbps`, 'good');
+        setProgress(0.66, 'Download সম্পন্ন — Upload শুরু হচ্ছে…', elapsed);
+        setGauge({ phase: 'DOWNLOAD', value: mbps, unit: 'Mbps', sub: `steady-state ${fmt(mbps, 2)} Mbps` });
+      } else {
+        updateStatCard(el.statDlCard, el.statDl, fmt(mbps, 2), el.statDlSub,
+          evt.warmup ? 'warm-up (excluded)' : 'live steady window', null);
+        setProgress(0.15 + 0.50 * clamp(elapsed / duration, 0, 1),
+          evt.warmup
+            ? 'Download warm-up / connection fill…'
+            : `Download চলছে… ${Math.max(0, (duration - elapsed) / 1000).toFixed(1)}s বাকি`,
+          elapsed);
+        setGauge({ phase: evt.warmup ? 'WARM-UP' : 'DOWNLOAD', value: mbps, unit: 'Mbps',
+          sub: evt.warmup ? 'warm-up excluded from average' : 'multi-stream live throughput' });
+      }
+      return;
+    }
+
+    if (evt.type === 'upload') {
+      const mbps = num(evt.mbps);
+      if (evt.state === 'calibrate') {
+        updateStatCard(el.statUlCard, el.statUl, fmt(mbps, 2), el.statUlSub, 'calibration (discarded)', null);
+        setProgress(0.66 + 0.03 * clamp((num(evt.elapsedMs) || 0) / 3000, 0, 1),
+          'Upload calibration / warm-up…', num(evt.elapsedMs) || 0);
+        setGauge({ phase: 'UPLOAD CAL', value: mbps, unit: 'Mbps', sub: 'calibration sample — discarded' });
+        return;
+      }
+      if (evt.done) {
+        updateStatCard(el.statUlCard, el.statUl, fmt(mbps, 2), el.statUlSub,
+          `cal ${fmt(evt.warmupMbps, 2)} Mbps`, 'good');
+        setProgress(1, 'Upload সম্পন্ন', undefined);
+        setGauge({ phase: 'UPLOAD', value: mbps, unit: 'Mbps', sub: `measured ${fmt(mbps, 2)} Mbps` });
+        return;
+      }
+      const ratio = evt.totalBytes ? clamp((evt.bytes || 0) / evt.totalBytes, 0, 1) : 0;
+      updateStatCard(el.statUlCard, el.statUl, fmt(mbps, 2), el.statUlSub,
+        evt.streams ? `${evt.streams} stream adaptive` : 'measuring', null);
+      setProgress(0.69 + 0.29 * ratio,
+        `Upload চলছে… ${fmt(evt.bytes ? evt.bytes / 1e6 : 0, 1)} MB${evt.totalBytes ? ' / ' + fmt(evt.totalBytes / 1e6, 1) + ' MB' : ''}`,
+        evt.elapsedMs);
+      setGauge({ phase: 'UPLOAD', value: mbps, unit: 'Mbps', sub: 'adaptive upload in progress' });
     }
   }
 
-  let copyTimer = null;
-  function showCopySuccess() {
-    el.copyStatus.textContent = 'রিপোর্ট কপি হয়েছে।';
-    el.copyStatus.classList.add('ok');
-    el.copyBtnText.textContent = 'কপি হয়েছে!';
-    el.btnCopyReport.classList.add('copied');
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      el.copyBtnText.textContent = 'কপি রিপোর্ট';
-      el.btnCopyReport.classList.remove('copied');
-    }, 1800);
+  function updateServerChips(server) {
+    if (!server) return;
+    const provider = server.provider || 'International edge';
+    el.chipEndpoint.textContent = `Endpoint: ${provider}`;
+    const place = [server.city, server.countryName || server.country].filter(Boolean).join(', ');
+    el.chipEdge.textContent = `Edge: ${server.colo ? server.colo : '—'}${place ? ' • ' + place : ''}`;
+    const preferredMiss = !!(server.colo && server.preferredColoHit === false);
+    el.chipRoute.textContent = preferredMiss
+      ? `Route: International via ${server.colo} (non-SIN edge)`
+      : 'Route: International';
+    el.chipRoute.classList.toggle('warn', preferredMiss);
   }
 
-  // ---------- API base (for APK / different host) ----------
-  function getApiBase() {
-    return localStorage.getItem('fr_api_base') || API_BASE;
-  }
-  function setApiBase(url) {
-    const clean = (url || '').trim().replace(/\/+$/, '');
-    if (clean) localStorage.setItem('fr_api_base', clean);
-    else localStorage.removeItem('fr_api_base');
-  }
-  // Expose for console/settings use
-  window.FRISP = {
-    getApiBase,
-    setApiBase,
-    runAction,
-    getState: () => state,
-    version: '1.0.0',
-  };
+  function finalizeSpeedUI(result) {
+    state.result = result;
+    state.server = result.server || state.server;
+    if (state.server) updateServerChips(state.server);
 
-  // Use dynamic base by wrapping apiGet
-  const _apiGet = apiGet;
-  // Monkey-patch: redefine apiGet to use stored base
-  // (simple approach since we already defined apiGet above)
-  // We'll override by replacing the function reference used in runAction via closure? Not possible.
-  // Instead, adjust apiGet earlier would be ideal, but easier to just patch global here.
-  // Quick fix: store base in a variable used by apiGet.
-  // We'll handle by reloading page after set. For now, API_BASE constant is used.
+    const ping = result.ping || null;
+    const dl = result.download || null;
+    const ul = result.upload || null;
 
-  // ---------- Init (NO auto scan/polling) ----------
-  function bindEvents() {
-    actionButtons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        const action = btn.dataset.action;
-        runAction(action);
+    if (ping && ping.ok !== false) {
+      updateStatCard(el.statPingCard, el.statPing, fmt(ping.avgMs, 1), el.statPingSub,
+        `min ${fmt(ping.minMs, 1)} • max ${fmt(ping.maxMs, 1)} ms`,
+        ping.avgMs !== null && ping.avgMs > 150 ? 'warn' : 'good');
+      updateStatCard(el.statJitterCard, el.statJitter, fmt(ping.jitterMs, 1), null, null,
+        ping.jitterMs !== null && ping.jitterMs >= 30 ? 'warn' : 'good');
+      updateStatCard(el.statLossCard, el.statLoss, fmt(ping.lossPercent, 1), null, null,
+        ping.lossPercent !== null && ping.lossPercent >= 2 ? 'bad'
+          : (ping.lossPercent !== null && ping.lossPercent >= 1 ? 'warn' : 'good'));
+    } else {
+      updateStatCard(el.statPingCard, el.statPing, '—', el.statPingSub, 'ping failed', 'bad');
+      updateStatCard(el.statJitterCard, el.statJitter, '—', null, null, null);
+      updateStatCard(el.statLossCard, el.statLoss, '—', null, null, null);
+    }
+
+    if (dl) {
+      updateStatCard(el.statDlCard, el.statDl, fmt(dl.mbps, 2), el.statDlSub,
+        `peak ${fmt(dl.peakMbps, 2)} • avg ${fmt(dl.overallMbps, 2)} Mbps`, 'good');
+    } else {
+      updateStatCard(el.statDlCard, el.statDl, '—', el.statDlSub, 'not measured', null);
+    }
+
+    if (ul) {
+      updateStatCard(el.statUlCard, el.statUl, fmt(ul.mbps, 2), el.statUlSub,
+        `${ul.streams || 0} stream • cal ${fmt(ul.warmupMbps, 2)} Mbps`, 'good');
+    } else {
+      updateStatCard(el.statUlCard, el.statUl, '—', el.statUlSub,
+        result.phases && result.phases.upload && result.phases.upload.unsupported ? 'endpoint upload সাপোর্ট করে না' : 'not measured', null);
+    }
+
+    const bloat = computeBloat(result);
+    if (bloat) {
+      updateStatCard(el.statBloatCard, el.statBloat, `+${fmtCompact(bloat.delta, 1)}`, el.statBloatSub,
+        `grade ${bloat.grade} • ${fmtCompact(bloat.idle, 1)} → ${fmtCompact(bloat.loaded, 1)} ms`,
+        bloat.delta > 60 ? 'bad' : (bloat.delta > 30 ? 'warn' : 'good'));
+    } else {
+      updateStatCard(el.statBloatCard, el.statBloat, '—', el.statBloatSub, 'loaded probe unavailable', null);
+    }
+
+    const phases = result.phases || {};
+    const pingOk = !!(phases.ping && phases.ping.ok);
+    const dlOk = !!(phases.download && phases.download.ok);
+    const ulPhase = phases.upload || {};
+    const ulOk = !!ulPhase.ok;
+
+    if (result.aborted) {
+      setStep(el.stepPing, 'err');
+      setStep(el.stepDownload, 'err');
+      setStep(el.stepUpload, 'err');
+    } else {
+      setStep(el.stepPing, pingOk ? 'done' : 'err');
+      setStep(el.stepDownload, !pingOk || phases.download && phases.download.skipped ? '' : (dlOk ? 'done' : 'err'));
+      setStep(el.stepUpload, ulPhase.skipped || ulPhase.unsupported ? '' : (ulOk ? 'done' : 'err'));
+    }
+
+    setProgress(1, result.aborted ? 'টেস্ট বাতিল হয়েছে' : (result.ok ? 'টেস্ট সম্পন্ন' : 'টেস্ট শেষ — সমস্যা পাওয়া গেছে'), result.durationMs);
+    el.elapsedLabel.textContent = `${((result.durationMs || 0) / 1000).toFixed(1)}s`;
+
+    if (dl) {
+      resetGaugePhase('Mbps', 100);
+      setGauge({ phase: result.aborted ? 'STOPPED' : 'RESULT', value: dl.mbps, unit: 'Mbps', sub: `steady download ${fmt(dl.mbps, 2)} Mbps` });
+    } else if (ping && ping.avgMs !== null) {
+      resetGaugePhase('ms', 200);
+      setGauge({ phase: result.aborted ? 'STOPPED' : 'RESULT', value: ping.avgMs, unit: 'ms', sub: `ping avg ${fmt(ping.avgMs, 1)} ms` });
+    } else {
+      setGauge({ phase: result.aborted ? 'STOPPED' : 'FAILED', value: 0, unit: 'Mbps', emptyText: '—', sub: 'no measured throughput' });
+    }
+
+    renderResultBody(result);
+    renderErrors(result);
+  }
+
+  function phaseSummary(result) {
+    const phases = (result && result.phases) || {};
+    const items = [];
+    if (phases.ping) items.push(`Ping ${phases.ping.ok ? '✓' : '✗'}`);
+    if (phases.download) items.push(`Download ${phases.download.ok ? '✓' : '✗'}`);
+    if (phases.upload) {
+      if (phases.upload.unsupported) items.push('Upload — endpoint সাপোর্ট করে না');
+      else if (phases.upload.skipped) items.push('Upload — চালানো হয়নি');
+      else items.push(`Upload ${phases.upload.ok ? '✓' : '✗'}`);
+    }
+    return items;
+  }
+
+  function renderResultBody(result) {
+    const server = result.server || null;
+    const ping = result.ping || null;
+    const dl = result.download || null;
+    const ul = result.upload || null;
+    const bloat = computeBloat(result);
+    const local = state.localBaseline;
+    const rows = [];
+
+    if (server) {
+      rows.push(['Server / Edge', esc(server.label || server.provider || '—')]);
+      const place = [server.city, server.countryName || server.country].filter(Boolean).join(', ');
+      rows.push(['PoP', `${esc(server.colo || '—')}${place ? ' • ' + esc(place) : ''}${server.preferredColoHit === false ? ' (preferred SIN hit নয়)' : ''}`]);
+      rows.push(['Route', server.isApac === false ? 'International (APAC-এর বাইরে)' : 'International (APAC edge)']);
+    }
+    if (ping) {
+      rows.push(['Ping', `${fmt(ping.avgMs, 1)} ms avg <small>(min ${fmt(ping.minMs, 1)} / max ${fmt(ping.maxMs, 1)})</small>`]);
+      rows.push(['Jitter / Loss', `${fmt(ping.jitterMs, 1)} ms / ${fmt(ping.lossPercent, 1)}% <small>(${ping.received || 0}/${ping.sent || 0} received)</small>`]);
+    }
+    if (dl) {
+      rows.push(['Download', `${fmt(dl.mbps, 2)} Mbps steady <small>(peak ${fmt(dl.peakMbps, 2)}, overall ${fmt(dl.overallMbps, 2)})</small>`]);
+      rows.push(['Download data', `${fmt(dl.bytes / 1e6, 1)} MB <small>(${dl.streams || '—'} streams, warm-up বাদ)</small>`]);
+    }
+    if (ul) {
+      rows.push(['Upload', `${fmt(ul.mbps, 2)} Mbps <small>(${ul.streams || '—'} stream, ${fmt(ul.seconds, 1)}s)</small>`]);
+    } else if (result.phases && result.phases.upload && result.phases.upload.unsupported) {
+      rows.push(['Upload', 'এই endpoint-এ upload সাপোর্ট নেই (download-only mode)']);
+    }
+    if (bloat) {
+      rows.push(['Bufferbloat', `+${fmtCompact(bloat.delta, 1)} ms <small>(grade ${bloat.grade}: idle ${fmtCompact(bloat.idle, 1)} → loaded ${fmtCompact(bloat.loaded, 1)} ms)</small>`]);
+    } else {
+      rows.push(['Bufferbloat', 'loaded latency probe unavailable']);
+    }
+    if (local) {
+      if (local.ok) {
+        rows.push(['Local / BDIX baseline', `${fmt(local.mbps, 2)} Mbps <small>(single-stream ${fmt(local.seconds, 1)}s probe)</small>`]);
+      } else if (local.aborted) {
+        rows.push(['Local / BDIX baseline', 'বাতিল হয়েছে']);
+      } else {
+        rows.push(['Local / BDIX baseline', `available নয়${local.errors && local.errors[0] ? ' — ' + esc(local.errors[0].message || local.errors[0].code) : ''}`]);
+      }
+    } else if (state.settings && state.settings.localUrl) {
+      rows.push(['Local / BDIX baseline', 'মাপা হয়নি']);
+    }
+    if (state.localHop) {
+      const lh = state.localHop;
+      rows.push(['Gateway hop', `${esc(lh.gatewayIp || '—')} • reachable ${lh.gatewayReachable ? 'হ্যাঁ' : 'না'} • avg ${fmt(lh.avgMs, 1)} ms, loss ${fmt(lh.lossPercent, 1)}%`]);
+    }
+
+    const phaseList = phaseSummary(result);
+    if (phaseList.length) {
+      rows.push(['Phases', esc(phaseList.join(' • '))]);
+    }
+
+    el.resultBody.innerHTML = `
+      <div class="kv-grid">${rows.map(([k, v]) => `
+        <div class="kv"><span>${esc(k)}</span><strong>${v}</strong></div>`).join('')}
+      </div>
+      <div class="note${server && server.preferredColoHit === false ? ' warn' : ''}" id="inlineNote">${esc(result.noteBn || result.note || '')}</div>
+    `;
+    if (result.noteBn) el.resultNote.textContent = result.noteBn;
+  }
+
+  function renderErrors(result) {
+    const errors = (result && result.errors) || [];
+    const seen = new Set();
+    const filtered = [];
+    errors.forEach((e) => {
+      if (!e) return;
+      if (e.code === 'UPLOAD_UNSUPPORTED') return;
+      if (e.code === 'ABORTED') return;
+      const key = `${e.phase || ''}|${e.code || ''}|${e.message || ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      filtered.push(e);
+    });
+    if (result && result.aborted) {
+      filtered.unshift({ phase: 'test', code: 'ABORTED', message: 'ব্যবহারকারী Stop চাপায় টেস্ট বাতিল হয়েছে।' });
+    }
+    if (!filtered.length) {
+      el.errorList.hidden = true;
+      el.errorList.innerHTML = '';
+      return;
+    }
+    el.errorList.hidden = false;
+    el.errorList.innerHTML = filtered.slice(0, 6).map((e) => `
+      <div class="error-item">
+        <b>${esc(e.phase || 'error')}${e.endpointId ? ' • ' + esc(e.endpointId) : ''}</b>
+        ${esc(e.message || e.code || 'failed')}${e.code ? ` <code>${esc(e.code)}</code>` : ''}
+      </div>`).join('');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auxiliary on-demand probes (after the international test finishes)
+  // ---------------------------------------------------------------------------
+  async function fetchPublicInfo(apiBase, signal) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const onParent = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) onParent();
+      else signal.addEventListener('abort', onParent, { once: true });
+    }
+    const attempt = async (url, headers) => {
+      const res = await fetch(url, { method: 'GET', cache: 'no-store', credentials: 'omit', signal: ctrl.signal, headers: headers || {} });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const org = data.isp || data.org || '';
+      let asn = data.asn || data.as_number || '';
+      if (!asn && typeof org === 'string') {
+        const m = org.match(/^AS\d+/i);
+        if (m) asn = m[0];
+      }
+      return {
+        ok: true,
+        ip: data.ip || data.query || null,
+        isp: org || null,
+        asn: asn || null,
+        city: data.city || null,
+        country: data.country_name || data.country || null,
+        source: url,
+      };
+    };
+    try {
+      if (apiBase) {
+        try { return await attempt(apiBase + '/api/public-ip'); } catch (_) {}
+      }
+      try { return await attempt('https://ipapi.co/json/'); } catch (_) {}
+      try { return await attempt('https://ipinfo.io/json'); } catch (_) {}
+      return null;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParent);
+    }
+  }
+
+  async function fetchLocalHop(apiBase, signal) {
+    if (!apiBase) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    const onParent = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) onParent();
+      else signal.addEventListener('abort', onParent, { once: true });
+    }
+    try {
+      const res = await fetch(apiBase + '/api/gateway', {
+        method: 'GET', cache: 'no-store', credentials: 'omit', signal: ctrl.signal, headers: { Accept: 'application/json' },
       });
-    });
-    el.btnCopyReport.addEventListener('click', copyReport);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !data.gateway_ip) return null;
+      const p = data.gateway_ping || {};
+      const received = num(p.received) || 0;
+      return {
+        ok: true,
+        gatewayIp: data.gateway_ip,
+        gatewayReachable: received > 0,
+        avgMs: num(p.avg_ms),
+        minMs: num(p.min_ms),
+        maxMs: num(p.max_ms),
+        jitterMs: num(p.jitter_ms),
+        lossPercent: num(p.loss_percent),
+        received,
+        sent: num(p.sent),
+      };
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParent);
+    }
   }
 
-  function initApiSettings() {
-    const input = document.getElementById('apiBaseInput');
-    const save = document.getElementById('btnSaveApi');
-    const reset = document.getElementById('btnResetApi');
-    if (!input) return;
-    const saved = localStorage.getItem('fr_api_base') || '';
-    input.value = saved;
-    if (save) save.addEventListener('click', () => {
-      const v = (input.value || '').trim().replace(/\/+$/, '');
-      if (v) localStorage.setItem('fr_api_base', v);
-      else localStorage.removeItem('fr_api_base');
-      el.copyStatus.textContent = v ? `API base সেভ হয়েছে: ${v}` : 'API base রিসেট হয়েছে (same-origin)।';
-      el.copyStatus.className = 'copy-status ok';
-      setApiStatus('', 'API: সেটিংস সেভ হয়েছে');
-    });
-    if (reset) reset.addEventListener('click', () => {
-      localStorage.removeItem('fr_api_base');
-      input.value = '';
-      el.copyStatus.textContent = 'API base রিসেট হয়েছে।';
-      el.copyStatus.className = 'copy-status ok';
-      setApiStatus('', 'API: সেটিংস রিসেট হয়েছে');
-    });
+  async function runLocalProbe(url, signal) {
+    if (!url || !FT || typeof FT.probeLocalDownload !== 'function') return null;
+    try {
+      return await FT.probeLocalDownload(url, {
+        durationMs: 3000,
+        warmupMs: 500,
+        timeoutMs: 12000,
+        maxBytes: 80 * 1000 * 1000,
+        signal: signal,
+      }, (p) => {
+        const elapsed = num(p.elapsedMs) || 0;
+        setProgress(0.90 + 0.08 * clamp(elapsed / 3000, 0, 1),
+          `Local / BDIX baseline probe চলছে… ${fmt(p.mbps, 1)} Mbps`, elapsed);
+      });
+    } catch (e) {
+      return {
+        ok: false,
+        mbps: 0,
+        errors: [{ code: e && e.code ? e.code : 'LOCAL_PROBE_FAILED', message: e && e.message ? e.message : String(e) }],
+      };
+    }
   }
 
+  // ---------------------------------------------------------------------------
+  // Diagnostics / summary / report
+  // ---------------------------------------------------------------------------
+  function ispLivePlaceholder() {
+    if (state.ispOverride) return state.ispOverride;
+    return '—';
+  }
+
+  function recomputeAnalysis() {
+    const result = state.result;
+    if (!result) {
+      renderPackageCheck();
+      return;
+    }
+    const packageMbps = num(el.pkgInput.value);
+    const input = {
+      ping: result.ping || {},
+      download: result.download || null,
+      upload: result.upload || null,
+      server: result.server || null,
+      phases: result.phases || {},
+      errors: result.errors || [],
+      linkEvents: state.linkEvents,
+      localHop: state.localHop || null,
+      localBaselineMbps: state.localBaseline && state.localBaseline.ok ? state.localBaseline.mbps : null,
+      packageMbps: packageMbps !== null && packageMbps > 0 ? packageMbps : null,
+      netInfo: netInfoSnapshot(),
+      localHour: new Date().getHours(),
+    };
+    try {
+      state.diagnostics = FD.runAll(input);
+      state.packageCheck = FD.evaluatePackageAndLoss(input);
+      state.verdict = FD.buildVerdict(result, state.diagnostics, state.packageCheck);
+    } catch (e) {
+      console.error('[FR ISP Test] diagnostics failed', e);
+      state.diagnostics = [];
+      state.packageCheck = null;
+      state.verdict = { ok: false, state: result.ok ? 'ok' : 'bad', text: result.ok ? 'টেস্ট সম্পন্ন' : 'টেস্টে সমস্যা আছে' };
+    }
+    renderDiagnostics();
+    renderPackageCheck();
+    renderSummary();
+    renderReport();
+  }
+
+  function renderDiagnostics() {
+    if (!state.diagnostics.length) {
+      el.diagList.innerHTML = '<p class="muted-note">এই টেস্টে logical diagnostics তৈরি হয়নি।</p>';
+      return;
+    }
+    el.diagList.innerHTML = state.diagnostics.map((d) => {
+      const ev = (d.evidence || []).map((line) => `<li>${esc(line)}</li>`).join('');
+      return `
+        <div class="diag-item ${esc(d.severity || 'ok')}">
+          <div class="diag-head">
+            <span class="diag-title">${esc(d.title)}</span>
+            <span class="diag-badge">${esc(d.label || d.severity || '')}</span>
+          </div>
+          <p class="diag-summary">${esc(d.summary || '')}</p>
+          ${ev ? `<span class="diag-label">Measured evidence / limits</span><ul class="diag-evidence">${ev}</ul>` : ''}
+        </div>`;
+    }).join('');
+  }
+
+  function renderPackageCheck() {
+    const result = state.result;
+    const dl = result && result.download;
+    const ping = result && result.ping;
+    const pkg = num(el.pkgInput.value);
+    const pc = state.packageCheck || FD.evaluatePackageAndLoss({
+      download: dl || null,
+      ping: ping || null,
+      packageMbps: pkg !== null && pkg > 0 ? pkg : null,
+    });
+
+    el.pkgFill.style.width = `${clamp(num(pc.fillPct) || 0, 0, 100)}%`;
+    el.lossFill.style.width = `${clamp(num(pc.lossFillPct) || 0, 0, 100)}%`;
+    el.packageCard.dataset.severity = pc.severity || 'info';
+
+    const dlMbps = dl ? num(dl.mbps) : null;
+    const loss = ping ? num(ping.lossPercent) : null;
+    const pkgNum = pkg !== null && pkg > 0 ? pkg : null;
+    el.pkgMeasured.textContent =
+      `Download ${dlMbps !== null ? fmt(dlMbps, 2) + ' Mbps' : '—'} • Package ${pkgNum !== null ? fmtCompact(pkgNum, 1) + ' Mbps' : '—'}` +
+      (pc.ratioPct !== null && pc.ratioPct !== undefined ? ` (${pc.ratioPct}%)` : '');
+    el.pkgLossText.textContent = `Loss ${loss !== null ? fmt(loss, 1) + '%' : '—'}`;
+    el.pkgVerdict.textContent = [pc.headline, pc.detail].filter(Boolean).join(' • ');
+    el.pkgVerdict.className = `pkg-verdict ${pc.severity || 'info'}`;
+  }
+
+  function renderSummaryVerdictOnly() {
+    const v = state.verdict || { state: 'idle', text: 'টেস্টের জন্য Start চাপুন' };
+    const map = {
+      idle: { cls: 'idle', badge: 'অপেক্ষমাণ' },
+      busy: { cls: 'busy', badge: 'চলছে' },
+      ok: { cls: 'ok', badge: 'ঠিক আছে' },
+      bad: { cls: 'bad', badge: 'সমস্যা' },
+    };
+    const meta = map[v.state] || map.idle;
+    el.verdictBadge.className = `tag status-tag ${meta.cls}`;
+    el.verdictBadge.textContent = meta.badge;
+    el.verdictLine.className = `verdict-line ${meta.cls}`;
+    el.verdictLine.textContent = v.text || '';
+  }
+
+  function renderSummary() {
+    const result = state.result;
+    const ping = result && result.ping;
+    const dl = result && result.download;
+    const ul = result && result.upload;
+
+    el.sumIsp.textContent = currentIspName();
+    el.sumDl.textContent = dl ? `${fmt(dl.mbps, 2)} Mbps` : '—';
+    el.sumUl.textContent = ul ? `${fmt(ul.mbps, 2)} Mbps` : '—';
+    el.sumPingLoss.textContent = ping
+      ? `${fmt(ping.avgMs, 1)} ms / ${fmt(ping.lossPercent, 1)}%`
+      : '—';
+
+    if (!result) {
+      state.verdict = { ok: false, state: state.busy ? 'busy' : 'idle', text: state.busy ? 'টেস্ট চলছে…' : 'টেস্টের জন্য Start চাপুন' };
+    }
+    renderSummaryVerdictOnly();
+  }
+
+  function buildReport() {
+    const result = state.result;
+    if (!result) {
+      return 'FR ISP Test — এখনো কোনো টেস্ট চালানো হয়নি।\nStart Test চাপলে অন-ডিমান্ড টেস্ট শুরু হবে।';
+    }
+    const lines = [];
+    const server = result.server;
+    const ping = result.ping;
+    const dl = result.download;
+    const ul = result.upload;
+    const bloat = computeBloat(result);
+    const local = state.localBaseline;
+    const pc = state.packageCheck;
+
+    lines.push('FR ISP Test — সংক্ষিপ্ত রিপোর্ট');
+    lines.push(`সময়: ${nowBn()}`);
+    lines.push(`ISP / ASN: ${currentIspName()}`);
+    if (state.publicInfo && state.publicInfo.ip) {
+      lines.push(`Public IP: ${state.publicInfo.ip}${state.publicInfo.city ? ' • ' + state.publicInfo.city : ''}${state.publicInfo.country ? ', ' + state.publicInfo.country : ''}`);
+    }
+    lines.push('');
+
+    lines.push('[আন্তর্জাতিক স্পিড — Measured]');
+    if (server) {
+      const place = [server.city, server.countryName || server.country].filter(Boolean).join(', ');
+      lines.push(`Server / Edge: ${server.label || server.provider || '—'}${place ? ' (' + place + ')' : ''}`);
+      lines.push(`Route: International${server.preferredColoHit === false ? ' • preferred SIN/APAC edge hit নয়' : ''}`);
+    }
+    if (ping) {
+      lines.push(`Ping (avg): ${fmt(ping.avgMs, 1)} ms (min ${fmt(ping.minMs, 1)}, max ${fmt(ping.maxMs, 1)})`);
+      lines.push(`Jitter: ${fmt(ping.jitterMs, 1)} ms • Loss: ${fmt(ping.lossPercent, 1)}% (${ping.received || 0}/${ping.sent || 0} received)`);
+    }
+    if (dl) {
+      lines.push(`Download: ${fmt(dl.mbps, 2)} Mbps steady-state (peak ${fmt(dl.peakMbps, 2)}, overall ${fmt(dl.overallMbps, 2)}, ${fmt(dl.bytes / 1e6, 1)} MB, ${dl.streams || '—'} streams)`);
+    } else {
+      lines.push('Download: মাপা যায়নি');
+    }
+    if (ul) {
+      lines.push(`Upload: ${fmt(ul.mbps, 2)} Mbps (${ul.streams || '—'} stream adaptive)`);
+    } else {
+      lines.push('Upload: এই endpoint-এ মাপা যায়নি');
+    }
+    if (bloat) {
+      lines.push(`Bufferbloat: +${fmtCompact(bloat.delta, 1)} ms (grade ${bloat.grade}; idle ${fmtCompact(bloat.idle, 1)} → loaded ${fmtCompact(bloat.loaded, 1)} ms)`);
+    } else {
+      lines.push('Bufferbloat: loaded-latency probe পাওয়া যায়নি');
+    }
+    if (local && local.ok) {
+      lines.push(`Local / BDIX baseline: ${fmt(local.mbps, 2)} Mbps (single-stream ~${fmt(local.seconds, 1)}s probe)`);
+    } else if (state.settings && state.settings.localUrl) {
+      lines.push('Local / BDIX baseline: unavailable');
+    }
+    if (state.localHop) {
+      const lh = state.localHop;
+      lines.push(`Gateway hop: ${lh.gatewayIp || '—'} — ${lh.gatewayReachable ? 'reachable' : 'unreachable'}, avg ${fmt(lh.avgMs, 1)} ms, jitter ${fmt(lh.jitterMs, 1)} ms, loss ${fmt(lh.lossPercent, 1)}%`);
+    } else {
+      lines.push('Gateway hop: মাপা হয়নি (FastAPI backend/diagnostics probe ছাড়া)');
+    }
+    lines.push('');
+
+    lines.push('[প্যাকেজ / লস তুলনা]');
+    const pkg = num(el.pkgInput.value);
+    if (pc) {
+      lines.push(pc.headline + (pc.detail ? ` — ${pc.detail}` : ''));
+      if (pkg !== null && pkg > 0 && dl) {
+        lines.push(`Package: ${fmtCompact(pkg, 1)} Mbps • Measured download: ${fmt(dl.mbps, 2)} Mbps${pc.ratioPct !== null ? ` (${pc.ratioPct}%)` : ''}`);
+      }
+    } else {
+      lines.push('প্যাকেজ তথ্য দেওয়া হয়নি');
+    }
+    lines.push('');
+
+    lines.push('[Logical Diagnostics — Measured + Inferred]');
+    (state.diagnostics || []).forEach((d) => {
+      lines.push(`- ${d.title} [${d.label || d.severity}]: ${d.summary}`);
+    });
+    const errors = (result.errors || []).filter((e) => e && e.code !== 'UPLOAD_UNSUPPORTED' && e.code !== 'ABORTED');
+    if (errors.length) {
+      lines.push('');
+      lines.push('[Errors / Limits]');
+      errors.slice(0, 5).forEach((e) => lines.push(`- ${e.phase || 'error'}: ${e.message || e.code}${e.code ? ' (' + e.code + ')' : ''}`));
+    }
+    lines.push('');
+    lines.push(`[সারসংক্ষেপ] ${state.verdict ? state.verdict.text : '—'}`);
+    lines.push('');
+    lines.push('নোট: Ping/throughput/loss/stability timing Measured; কারণ ও সম্ভাব্য Wi-Fi/cable/ONU/power সংকেত Inferred। ONU optical power, charger voltage ও PPPoE state browser/WebView থেকে মাপা যায় না। এই ফলাফল আন্তর্জাতিক রাউটিং ধরে — BDIX/local cache নয়।');
+    return lines.join('\n');
+  }
+
+  function renderReport() {
+    el.reportText.value = buildReport();
+    if (el.btnCopy) el.btnCopy.disabled = state.busy || !state.result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Copy report
+  // ---------------------------------------------------------------------------
+  async function copyReport() {
+    if (!state.result) {
+      toast('আগে Start Test চাপুন', 'bad');
+      return;
+    }
+    const text = buildReport();
+    el.reportText.value = text;
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText && (window.isSecureContext || location.protocol === 'https:')) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) { ok = false; }
+    if (!ok) {
+      try {
+        el.reportText.hidden = false;
+        el.reportText.focus();
+        el.reportText.select();
+        el.reportText.setSelectionRange(0, text.length);
+        ok = document.execCommand('copy');
+      } catch (_) { ok = false; }
+    }
+    if (ok) {
+      el.reportText.hidden = true;
+      toast('রিপোর্ট কপি হয়েছে ✓');
+    } else {
+      el.reportText.hidden = false;
+      toast('রিপোর্ট দেখানো হয়েছে — ম্যানুয়ালি কপি করুন', 'bad');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stop
+  // ---------------------------------------------------------------------------
+  function stopTest() {
+    if (!state.busy) return;
+    if (state.phase === 'speed' && state.tester) {
+      try { state.tester.stop(); } catch (_) {}
+      el.progressLabel.textContent = 'Stop চাপা হয়েছে — requests বাতিল হচ্ছে…';
+      el.btnStop.disabled = true;
+    } else if (state.phase === 'aux' && state.auxCtrl) {
+      try { state.auxCtrl.abort(); } catch (_) {}
+      el.progressLabel.textContent = 'অতিরিক্ত চেক বাতিল হচ্ছে…';
+      el.btnStop.disabled = true;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main run
+  // ---------------------------------------------------------------------------
+  async function startTest(isRefresh) {
+    if (state.busy) return;
+    if (!FT || !FC || !FD) {
+      toast('লাইব্রেরি লোড হয়নি — পেজ রিলোড করুন', 'bad');
+      return;
+    }
+
+    const settings = FC.loadSettings();
+    state.settings = settings;
+    populateForm(settings);
+
+    const endpoints = FC.buildEndpoints(settings);
+    if (!endpoints.length) {
+      toast('কোনো endpoint নেই — Settings-এ mode/URL ঠিক করুন', 'bad');
+      el.settingsDetails.open = true;
+      return;
+    }
+
+    const token = ++state.runToken;
+    state.phase = 'speed';
+    resetRunUI();
+    setBusyUI(true, isRefresh ? 'Full Refresh চলছে…' : 'টেস্ট চলছে…');
+    setStatus('busy', isRefresh ? 'Full Refresh চলছে…' : 'টেস্ট চলছে…');
+    attachLinkListeners();
+
+    const auxCtrl = new AbortController();
+    state.auxCtrl = auxCtrl;
+
+    const tester = FT.createSpeedTest({
+      pingSamples: settings.pingSamples,
+      downloadStreams: settings.streams,
+      downloadDurationMs: settings.durationSec * 1000,
+      endpoints: endpoints,
+    });
+    state.tester = tester;
+
+    let result = null;
+    try {
+      result = await tester.run({}, (evt) => {
+        if (token !== state.runToken) return;
+        try { handleEngineEvent(evt); } catch (e) { console.warn('[FR ISP Test] event handler error', e); }
+      });
+    } catch (e) {
+      console.error('[FR ISP Test] speed test failed', e);
+      result = {
+        ok: false,
+        aborted: false,
+        ping: null,
+        download: null,
+        upload: null,
+        server: null,
+        phases: {},
+        errors: [{ phase: 'test', code: (e && e.code) || 'TEST_FAILED', message: (e && e.message) || String(e) }],
+        durationMs: 0,
+      };
+    }
+    if (token !== state.runToken) return;
+
+    state.tester = null;
+
+    if (result && result.aborted) {
+      state.phase = 'idle';
+      finalizeSpeedUI(result);
+      state.verdict = { ok: false, state: 'bad', text: 'সমস্যা: টেস্ট সম্পূর্ণ হয়নি (বাতিল)' };
+      state.diagnostics = [];
+      state.packageCheck = FD.evaluatePackageAndLoss({
+        download: result.download || null,
+        ping: result.ping || null,
+        packageMbps: num(el.pkgInput.value),
+      });
+      renderDiagnostics();
+      renderPackageCheck();
+      renderSummary();
+      renderReport();
+      setBusyUI(false);
+      setStatus('bad', 'বাতিল হয়েছে');
+      detachLinkListeners();
+      state.auxCtrl = null;
+      state.phase = 'idle';
+      return;
+    }
+
+    finalizeSpeedUI(result);
+
+    // Phase 2: optional on-demand auxiliary probes (local/BDIX, gateway hop, ISP/public IP).
+    state.phase = 'aux';
+    setStatus('busy', 'Local / gateway / ISP চেক চলছে…');
+    setProgress(0.90, 'Local / gateway / ISP চেক চলছে…', result.durationMs);
+    const apiBase = FC.resolveApiBase(settings);
+
+    const localPromise = settings.localUrl
+      ? runLocalProbe(settings.localUrl, auxCtrl.signal)
+      : Promise.resolve(null);
+    const hopPromise = fetchLocalHop(apiBase, auxCtrl.signal);
+    const publicPromise = fetchPublicInfo(apiBase, auxCtrl.signal);
+
+    const auxResults = await Promise.allSettled([localPromise, hopPromise, publicPromise]);
+    if (token !== state.runToken) return;
+
+    state.localBaseline = auxResults[0].status === 'fulfilled' ? auxResults[0].value : null;
+    state.localHop = auxResults[1].status === 'fulfilled' ? auxResults[1].value : null;
+    state.publicInfo = auxResults[2].status === 'fulfilled' ? auxResults[2].value : null;
+
+    state.phase = 'idle';
+    state.auxCtrl = null;
+    detachLinkListeners();
+
+    renderResultBody(result);
+    recomputeAnalysis();
+
+    if (auxCtrl.signal.aborted && !result.aborted) {
+      toast('অতিরিক্ত চেক বাতিল হয়েছে — মূল স্পিড ফলাফল আছে');
+    }
+
+    setBusyUI(false);
+    setStatus(result.ok ? 'ok' : 'bad', result.ok ? 'টেস্ট সম্পন্ন' : 'সমস্যা পাওয়া গেছে');
+    toast(result.ok ? 'টেস্ট সম্পন্ন ✓' : 'টেস্ট শেষ — বিস্তারিত দেখুন', result.ok ? 'ok' : 'bad');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Init
+  // ---------------------------------------------------------------------------
   function init() {
-    bindEvents();
-    initApiSettings();
-    refreshReport(); // local only, no network request
-    setApiStatus('', 'API: প্রস্তুত (টেস্ট চালালে সংযোগ হবে)');
-    // No startup fetch. No polling. No timers.
-    console.log('[FR ISP Test] Ready. On-demand mode. No auto scan.');
+    if (!FT || !FC || !FD) {
+      setStatus('bad', 'লাইব্রেরি লোড হয়নি');
+      console.error('[FR ISP Test] Required libraries missing', { FT: !!FT, FC: !!FC, FD: !!FD });
+      return;
+    }
+
+    initGaugeTicks();
+    initSettings();
+    initPackageInput();
+    initIspEditor();
+    initBrand();
+
+    el.btnStart.addEventListener('click', () => startTest(false));
+    el.btnStop.addEventListener('click', stopTest);
+    el.btnCopy.addEventListener('click', copyReport);
+    el.btnRefresh.addEventListener('click', () => startTest(true));
+
+    updateIdleChips();
+    renderPackageCheck();
+    renderSummaryVerdictOnly();
+    renderReport();
+
+    setStatus('', 'প্রস্তুত');
+    console.log('[FR ISP Test] Ready. On-demand only — no auto scan, no background polling.');
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', init, { once: true });
   } else {
     init();
   }

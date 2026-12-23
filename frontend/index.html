@@ -3,200 +3,335 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b6b4f" />
-  <title>FR ISP Test</title>
-  <link rel="icon" href="./assets/FRISPTest.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta name="theme-color" content="#0A2540" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="FR ISP Test — ultra-light on-demand international speed test and logical ISP diagnostics." />
+  <title>FR ISP Test — International Speed Test &amp; ISP Diagnostics</title>
+  <link rel="icon" type="image/png" href="./assets/fr-isp-test.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="bg-orb orb-a"></div>
-  <div class="bg-orb orb-b"></div>
+  <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-b" aria-hidden="true"></div>
 
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <div class="logo-wrap">
-          <img src="./assets/FRISPTest.png" alt="FR ISP Test logo" class="logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-          <div class="logo-fallback" style="display:none;">FR</div>
+        <div class="brand-logo" id="brandLogoWrap" data-source="pending">
+          <img id="brandLogo" class="brand-logo-img" alt="FR ISP Test logo" hidden />
+          <span id="brandLogoFallback" class="brand-logo-fallback" hidden aria-hidden="true">
+            <svg viewBox="0 0 64 64" role="presentation">
+              <defs>
+                <linearGradient id="fbGrad" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0" stop-color="#1D4ED8" />
+                  <stop offset="1" stop-color="#0A2540" />
+                </linearGradient>
+              </defs>
+              <rect width="64" height="64" rx="16" fill="url(#fbGrad)" />
+              <path d="M14 29a25 25 0 0 1 36 0" fill="none" stroke="#EF4444" stroke-width="4.5" stroke-linecap="round" />
+              <path d="M20 37a17 17 0 0 1 24 0" fill="none" stroke="#93C5FD" stroke-width="4.5" stroke-linecap="round" />
+              <circle cx="32" cy="46" r="3.6" fill="#EF4444" />
+              <text x="32" y="58" text-anchor="middle" font-size="9" font-family="system-ui,sans-serif" font-weight="800" fill="#F8FAFC">FR</text>
+            </svg>
+          </span>
         </div>
-        <div class="brand-text">
-          <div class="brand-kicker">অন-ডিমান্ড নেটওয়ার্ক ডায়াগনস্টিক</div>
-          <h1>FR ISP Test</h1>
-          <p class="brand-sub">ISP • Router • ONU • Local Line • Bandwidth</p>
+        <div class="brand-copy">
+          <span class="eyebrow">FR ISP TEST • ON-DEMAND DIAGNOSTICS</span>
+          <h1>International Speed Test</h1>
+          <p>Singapore / APAC reachable edge • zero background polling</p>
         </div>
       </div>
-      <div class="status-pill" id="apiStatusPill">
-        <span class="dot" id="apiDot"></span>
-        <span id="apiStatusText">API: চেক হয়নি</span>
+      <div class="top-actions">
+        <button id="btnLogoPick" class="mini-btn" type="button" title="নিজের লোগো ফাইল দিন">Logo</button>
+        <input id="logoFile" class="visually-hidden" type="file" accept="image/*" aria-label="Load brand logo" />
+        <div class="status-pill" id="statusPill" role="status" aria-live="polite">
+          <i class="status-dot" id="statusDot"></i>
+          <span id="statusText">প্রস্তুত</span>
+        </div>
       </div>
     </header>
 
-    <section class="hero card">
-      <div class="hero-left">
-        <p class="eyebrow">হালকা • দ্রুত • অন-ডিমান্ড</p>
-        <h2>যেটা দরকার, শুধু সেটাই টেস্ট করুন</h2>
-        <p class="hero-desc">
-          এই অ্যাপ স্টার্ট হওয়ার সময় কোনো অটো স্ক্যান চালায় না। আপনি যে বাটনে ক্লিক করবেন, শুধু সেই নির্দিষ্ট টেস্টের রিকোয়েস্টই যাবে।
-          ফলাফলে <span class="tag measured">Measured</span> এবং <span class="tag heuristic">Heuristic</span> আলাদা করে দেখানো হবে।
-        </p>
-        <div class="hero-meta">
-          <div class="meta-chip"><span class="meta-label">Gateway</span><span class="meta-value" id="metaGateway">—</span></div>
-          <div class="meta-chip"><span class="meta-label">ISP (সংকেত)</span><span class="meta-value" id="metaIsp">—</span></div>
-          <div class="meta-chip"><span class="meta-label">সর্বশেষ টেস্ট</span><span class="meta-value" id="metaLast">—</span></div>
+    <main class="layout">
+      <section class="card speed-card" aria-labelledby="speedTitle">
+        <h2 id="speedTitle" class="visually-hidden">Speed test meter</h2>
+        <div class="chips" aria-label="Test route">
+          <span class="chip" id="chipEndpoint">Endpoint: Cloudflare APAC</span>
+          <span class="chip" id="chipEdge">Edge: —</span>
+          <span class="chip" id="chipRoute">Route: International</span>
         </div>
+
+        <div class="gauge-stage" id="gaugeStage">
+          <div class="radar" aria-hidden="true"><span></span><span></span><span></span></div>
+          <svg class="gauge" viewBox="0 0 320 320" aria-hidden="true">
+            <defs>
+              <linearGradient id="gaugeGrad" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#1D4ED8" />
+                <stop offset="52%" stop-color="#3B82F6" />
+                <stop offset="78%" stop-color="#EF4444" />
+                <stop offset="100%" stop-color="#991B1B" />
+              </linearGradient>
+            </defs>
+            <circle class="gauge-halo" cx="160" cy="160" r="143" />
+            <path class="gauge-track" d="M 54.3 221 A 122 122 0 1 1 265.7 221" pathLength="100" />
+            <path class="gauge-progress" id="gaugeArc" d="M 54.3 221 A 122 122 0 1 1 265.7 221" pathLength="100" />
+            <g class="gauge-ticks" id="gaugeTicks"></g>
+          </svg>
+          <div class="gauge-center">
+            <span class="gauge-phase" id="phaseLabel">READY</span>
+            <div class="gauge-value">
+              <span id="liveValue">0.00</span>
+              <small id="liveUnit">Mbps</small>
+            </div>
+            <span class="gauge-sub" id="liveSub">Start চাপলে টেস্ট শুরু হবে</span>
+          </div>
+          <div class="wifi-badge" aria-hidden="true">
+            <svg viewBox="0 0 44 34" role="presentation">
+              <path d="M4 13a26 26 0 0 1 36 0" fill="none" stroke="#3B82F6" stroke-width="4" stroke-linecap="round" />
+              <path d="M10 20a17 17 0 0 1 24 0" fill="none" stroke="#EF4444" stroke-width="4" stroke-linecap="round" />
+              <path d="M16 27a8 8 0 0 1 12 0" fill="none" stroke="#93C5FD" stroke-width="4" stroke-linecap="round" />
+              <circle cx="22" cy="32" r="2.4" fill="#EF4444" />
+            </svg>
+            <span>INTL</span>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="btnStart" class="btn primary" type="button">▶ Start Test</button>
+          <button id="btnStop" class="btn danger-outline" type="button" disabled>■ Stop</button>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-head">
+            <span id="progressLabel">প্রস্তুত • কোনো ব্যাকগ্রাউন্ড টেস্ট নেই</span>
+            <span id="elapsedLabel" class="mono">0.0s</span>
+          </div>
+          <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
+        </div>
+
+        <div class="steps" aria-label="Test phases">
+          <div class="step" id="stepPing"><b>1</b><span>Ping / Jitter / Loss</span></div>
+          <div class="step" id="stepDownload"><b>2</b><span>Download</span></div>
+          <div class="step" id="stepUpload"><b>3</b><span>Upload</span></div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat" id="statPingCard">
+            <span>Ping (avg)</span>
+            <strong><span id="statPing">—</span><small>ms</small></strong>
+            <em id="statPingSub">min — ms</em>
+          </div>
+          <div class="stat" id="statJitterCard">
+            <span>Jitter</span>
+            <strong><span id="statJitter">—</span><small>ms</small></strong>
+            <em>RTT variance</em>
+          </div>
+          <div class="stat" id="statLossCard">
+            <span>Request Loss</span>
+            <strong><span id="statLoss">—</span><small>%</small></strong>
+            <em>failed / sent</em>
+          </div>
+          <div class="stat" id="statDlCard">
+            <span>Download</span>
+            <strong><span id="statDl">—</span><small>Mbps</small></strong>
+            <em id="statDlSub">steady-state</em>
+          </div>
+          <div class="stat" id="statUlCard">
+            <span>Upload</span>
+            <strong><span id="statUl">—</span><small>Mbps</small></strong>
+            <em id="statUlSub">adaptive</em>
+          </div>
+          <div class="stat" id="statBloatCard">
+            <span>Bufferbloat</span>
+            <strong><span id="statBloat">—</span><small>ms Δ</small></strong>
+            <em id="statBloatSub">idle → loaded</em>
+          </div>
+        </div>
+
+        <div class="package-card" id="packageCard">
+          <div class="package-head">
+            <div class="package-title">
+              <strong>Package / Loss Check</strong>
+              <span class="tag mixed">Measured + Inferred</span>
+            </div>
+            <label class="pkg-input-wrap" for="pkgInput">
+              <span>Package</span>
+              <input id="pkgInput" type="number" min="1" step="1" inputmode="decimal" placeholder="যেমন 100" autocomplete="off" />
+              <em>Mbps</em>
+            </label>
+          </div>
+          <div class="pkg-bar" role="img" aria-label="Measured download compared with package">
+            <span id="pkgFill"></span>
+            <i class="pkg-marker" title="85% of package"></i>
+          </div>
+          <div class="pkg-meta">
+            <span id="pkgMeasured">Download — • Package —</span>
+            <span id="pkgLossText">Loss —</span>
+          </div>
+          <div class="loss-bar" role="img" aria-label="Request loss">
+            <span id="lossFill"></span>
+          </div>
+          <p class="pkg-verdict" id="pkgVerdict">টেস্টের পরে প্যাকেজ ও loss তুলনা এখানে দেখা যাবে।</p>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card result-card" aria-labelledby="resultTitle">
+          <div class="card-head">
+            <h2 id="resultTitle">Test Result</h2>
+            <span class="tag measured">Measured</span>
+          </div>
+          <div id="resultBody" class="result-body">
+            <p class="muted-note">এখনো কোনো টেস্ট হয়নি। Start চাপলে শুধু তখনই নেটওয়ার্কে রিকোয়েস্ট যাবে।</p>
+          </div>
+          <p class="note" id="resultNote">ফলাফল আন্তর্জাতিক রাউটিং ধরে মাপা হবে — BDIX/লোকাল ক্যাশ বা ISP-হোয়াইটলিস্টেড CDN স্পিড নয়।</p>
+          <div id="errorList" class="error-list" hidden></div>
+        </section>
+
+        <section class="card diag-card" aria-labelledby="diagTitle">
+          <div class="card-head">
+            <h2 id="diagTitle">Logical Diagnostics</h2>
+            <span class="tag inferred">Inferred</span>
+          </div>
+          <p class="card-sub">Measured probe timing থেকে সম্ভাব্য কারণ। চার্জার ভোল্টেজ, কেবল ফিজিক্যালি বা ONU optical power এই অ্যাপ মাপে না।</p>
+          <div id="diagList" class="diag-list">
+            <p class="muted-note">টেস্ট শেষ হলে ৪টি logical check এখানে দেখাবে।</p>
+          </div>
+        </section>
+
+        <section class="card settings-card">
+          <details id="settingsDetails">
+            <summary>
+              <span>Settings</span>
+              <small>endpoint • streams • local baseline</small>
+            </summary>
+            <div class="settings-body">
+              <label class="field">Endpoint mode
+                <select id="setMode">
+                  <option value="auto">Auto — Cloudflare → GitHub fallback</option>
+                  <option value="cloudflare">Cloudflare only (APAC anycast)</option>
+                  <option value="github">GitHub Raw fallback (download only)</option>
+                  <option value="self-hosted">Self-hosted FastAPI backend</option>
+                  <option value="custom">Custom endpoint URLs</option>
+                </select>
+              </label>
+
+              <div id="apiBaseRow" class="sub-field" hidden>
+                <label class="field">Backend API base URL
+                  <input id="setApiBase" type="url" placeholder="http://127.0.0.1:8000" autocomplete="off" />
+                </label>
+                <p class="hint">FastAPI চালু থাকলে <code>/api/st/*</code> এবং optional gateway local-probe ব্যবহার হবে।</p>
+              </div>
+
+              <div id="customRows" class="sub-field" hidden>
+                <label class="field">Label
+                  <input id="setCustomLabel" type="text" placeholder="My Singapore object storage" autocomplete="off" />
+                </label>
+                <label class="field">Ping URL (small, CORS enabled)
+                  <input id="setCustomPing" type="url" placeholder="https://example.sg/ping" autocomplete="off" />
+                </label>
+                <label class="field">Download URL (CORS enabled)
+                  <input id="setCustomDownload" type="url" placeholder="https://example.sg/file.bin" autocomplete="off" />
+                </label>
+                <label class="field">Upload URL (optional)
+                  <input id="setCustomUpload" type="url" placeholder="https://example.sg/upload" autocomplete="off" />
+                </label>
+              </div>
+
+              <label class="field">Local / BDIX baseline URL (optional, CORS enabled)
+                <input id="setLocalUrl" type="url" placeholder="https://local.example/large-file.bin" autocomplete="off" />
+              </label>
+              <p class="hint">দিলে international টেস্টের পরে ~৩ সেকেন্ডের আলাদা single-stream probe হবে; তখন local/BDIX বনাম international তুলনা সম্ভব। খালি রাখলে তুলনা unavailable থাকবে।</p>
+
+              <div class="form-row">
+                <label class="field">Streams
+                  <select id="setStreams">
+                    <option value="4">4 (battery friendly)</option>
+                    <option value="5">5</option>
+                    <option value="6">6 (max throughput)</option>
+                  </select>
+                </label>
+                <label class="field">Download time
+                  <select id="setDuration">
+                    <option value="5">5s</option>
+                    <option value="8">8s</option>
+                    <option value="12">12s</option>
+                    <option value="15">15s</option>
+                  </select>
+                </label>
+                <label class="field">Ping samples
+                  <select id="setPingSamples">
+                    <option value="10">10</option>
+                    <option value="12">12</option>
+                    <option value="15">15</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="settings-actions">
+                <button id="btnSaveSettings" class="btn small primary" type="button">Save settings</button>
+                <span id="settingsStatus" class="hint" role="status"></span>
+              </div>
+            </div>
+          </details>
+        </section>
+      </aside>
+    </main>
+
+    <section class="card summary-card" id="summaryCard" aria-labelledby="summaryTitle">
+      <div class="summary-main">
+        <div class="summary-head">
+          <span class="eyebrow" id="summaryTitle">সংক্ষিপ্ত রিপোর্ট • BENGALI SHORTCUT</span>
+          <span class="tag status-tag idle" id="verdictBadge">অপেক্ষমাণ</span>
+        </div>
+        <div class="summary-grid">
+          <div class="sum-item isp-item">
+            <span>ISP / ASN <button id="btnEditIsp" class="link-btn" type="button">পরিবর্তন</button></span>
+            <strong id="sumIsp">—</strong>
+          </div>
+          <div class="sum-item">
+            <span>Download</span>
+            <strong id="sumDl">—</strong>
+          </div>
+          <div class="sum-item">
+            <span>Upload</span>
+            <strong id="sumUl">—</strong>
+          </div>
+          <div class="sum-item">
+            <span>Ping / Loss</span>
+            <strong id="sumPingLoss">—</strong>
+          </div>
+        </div>
+
+        <div class="isp-editor" id="ispEditor" hidden>
+          <label for="ispOverrideInput">ISP / ASN নাম (manual override)</label>
+          <div class="isp-editor-row">
+            <input id="ispOverrideInput" type="text" maxlength="80" placeholder="যেমন: Gmax / AS150748" autocomplete="off" />
+            <button id="btnSaveIsp" class="btn compact primary" type="button">Save</button>
+            <button id="btnClearIsp" class="btn compact ghost" type="button">Auto</button>
+          </div>
+          <p class="hint">Auto নাম আসে on-demand public ISP lookup থেকে; override করলে সেটাই report-এ থাকবে।</p>
+        </div>
+
+        <p class="verdict-line" id="verdictLine">টেস্টের জন্য Start চাপুন</p>
       </div>
-      <div class="hero-right">
-        <div class="gauge-card">
-          <div class="gauge-label">শেষ ডাউনলোড স্পিড</div>
-          <div class="gauge-value"><span id="gaugeDownload">0.00</span><small>Mbps</small></div>
-          <div class="gauge-grid">
-            <div class="gauge-mini"><span>Upload</span><strong id="gaugeUpload">0.00</strong><small>Mbps</small></div>
-            <div class="gauge-mini"><span>Ping</span><strong id="gaugePing">—</strong><small>ms</small></div>
-            <div class="gauge-mini"><span>Jitter</span><strong id="gaugeJitter">—</strong><small>ms</small></div>
-            <div class="gauge-mini"><span>Bufferbloat</span><strong id="gaugeBloat">—</strong><small></small></div>
-          </div>
-        </div>
+      <div class="summary-actions">
+        <button id="btnCopy" class="btn primary compact" type="button">⎘ Copy Report</button>
+        <button id="btnRefresh" class="btn danger compact" type="button">⟳ Full Refresh</button>
       </div>
-    </section>
-
-    <section class="actions-grid">
-      <button class="action-card" id="btnNewSetup" data-action="new-setup">
-        <div class="action-icon">01</div>
-        <div class="action-body">
-          <div class="action-title">New Setup</div>
-          <div class="action-desc">শুধু বেসলাইন: গেটওয়ে, রাউটার পরিচিতি, ISP সংকেত, ইন্টারফেস।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card" id="btnDynamicSetup" data-action="dynamic-setup">
-        <div class="action-icon">02</div>
-        <div class="action-body">
-          <div class="action-title">Dynamic Setup</div>
-          <div class="action-desc">লাইভ অবস্থা: গেটওয়ে/এক্সটার্নাল latency + ব্যান্ডউইথ চাপ স্ন্যাপশট।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card accent" id="btnSpeedTest" data-action="speed-test">
-        <div class="action-icon">03</div>
-        <div class="action-body">
-          <div class="action-title">ISP Speed Test</div>
-          <div class="action-desc">Download/Upload/Ping/Jitter/Bufferbloat + আনুমানিক প্যাকেজ।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card" id="btnRouter" data-action="router-info">
-        <div class="action-icon">04</div>
-        <div class="action-body">
-          <div class="action-title">Router চেক</div>
-          <div class="action-desc">রাউটার reachable, অ্যাডমিন পেজ সংকেত, মডেল/ব্র্যান্ড হিন্ট।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card" id="btnOnu" data-action="onu-check">
-        <div class="action-icon">05</div>
-        <div class="action-body">
-          <div class="action-title">ONU চেক</div>
-          <div class="action-desc">ONU/Gateway reachability ও পাওয়ার/লাইন সমস্যার Heuristic সংকেত।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card" id="btnCable" data-action="cable-check">
-        <div class="action-icon">06</div>
-        <div class="action-body">
-          <div class="action-title">Cable / RJ45 চেক</div>
-          <div class="action-desc">লিংক স্পিড, error/drop ও Cat5/Cat6/RJ45 punching সংকেত।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card" id="btnPressure" data-action="bandwidth-pressure">
-        <div class="action-icon">07</div>
-        <div class="action-body">
-          <div class="action-title">Bandwidth Pressure</div>
-          <div class="action-desc">বর্তমান লোকাল নেটওয়ার্ক ব্যবহার/চাপের স্ন্যাপশট।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-
-      <button class="action-card subtle" id="btnGateway" data-action="gateway">
-        <div class="action-icon">08</div>
-        <div class="action-body">
-          <div class="action-title">Gateway Ping</div>
-          <div class="action-desc">শুধু ডিফল্ট গেটওয়ে IP ও ping (ISP-router hop এর লোকাল প্রোক্সি)।</div>
-        </div>
-        <div class="action-cta">চালান</div>
-      </button>
-    </section>
-
-    <section class="workspace">
-      <div class="card result-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">লাইভ ফলাফল</p>
-            <h3 id="resultTitle">কোনো টেস্ট চালানো হয়নি</h3>
-            <p class="card-sub" id="resultSubtitle">একটি বাটনে ক্লিক করলে এখানে বিস্তারিত ফলাফল দেখাবে।</p>
-          </div>
-          <div class="loading" id="loading" aria-live="polite">
-            <span class="spinner"></span>
-            <span id="loadingText">চলছে...</span>
-          </div>
-        </div>
-        <div id="resultBadges" class="badges"></div>
-        <div id="resultBody" class="result-body">
-          <div class="empty-state">
-            <div class="empty-icon">◎</div>
-            <p>অন-ডিমান্ড মোড সক্রিয়। স্টার্টআপে কোনো স্ক্যান হয়নি।</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="card report-card">
-        <div class="card-head report-head">
-          <div>
-            <p class="eyebrow">বাংলা শর্ট রিপোর্ট</p>
-            <h3>কপি-রেডি রিপোর্ট</h3>
-            <p class="card-sub">আপনি যেসব টেস্ট চালাবেন, সেই তথ্য দিয়ে রিপোর্ট আপডেট হবে।</p>
-          </div>
-          <button class="copy-btn" id="btnCopyReport">
-            <span class="copy-btn-icon">⎘</span>
-            <span id="copyBtnText">কপি রিপোর্ট</span>
-          </button>
-        </div>
-        <div class="report-meta">
-          <span id="reportUpdated">আপডেট: এখনো হয়নি</span>
-          <span class="report-hint">Measured/Heuristic আলাদা লেবেল থাকবে</span>
-        </div>
-        <textarea id="reportText" class="report-text" readonly></textarea>
-        <p class="copy-status" id="copyStatus" aria-live="polite"></p>
-      </div>
+      <textarea id="reportText" class="report-text" readonly hidden aria-label="Bengali report text"></textarea>
     </section>
 
     <footer class="footer">
-      <p><strong>FR ISP Test</strong> • অন-ডিমান্ড ডায়াগনস্টিক। কোনো ব্যাকগ্রাউন্ড পোলিং নেই।</p>
-      <p class="footer-note">নোট: ফোন থেকে রাউটারের WAN/ONU ইন্টারনাল কাউন্টার সরাসরি পড়া সবসময় সম্ভব নয়; তাই কিছু ফলাফল Heuristic হিসাবে দেখানো হয়।</p>
-      <details class="api-settings">
-        <summary>API সেটিংস (Local/Termux)</summary>
-        <div class="api-settings-row">
-          <label for="apiBaseInput" class="api-settings-label">API Base URL</label>
-          <div class="api-settings-controls">
-            <input id="apiBaseInput" class="api-input" type="url" placeholder="http://127.0.0.1:8000" />
-            <button id="btnSaveApi" class="small-btn" type="button">Save</button>
-            <button id="btnResetApi" class="small-btn ghost" type="button">Reset</button>
-          </div>
-          <p class="api-settings-help">APK/স্ট্যাটিক মোডে FastAPI সার্ভারের ঠিকানা দিন (যেমন Termux: <code>http://127.0.0.1:8000</code>)। খালি রাখলে same-origin ব্যবহার হবে।</p>
-        </div>
-      </details>
+      <strong>FR ISP Test</strong> • vanila HTML/CSS/JS • on-demand only • no background polling • measured ≠ inferred
     </footer>
   </div>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./speedtest-engine.js"></script>
+  <script src="./speedtest-config.js"></script>
+  <script src="./diagnostics.js"></script>
+  <script src="./brand.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

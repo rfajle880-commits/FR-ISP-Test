@@ -9,9 +9,9 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 import psutil
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -25,7 +25,17 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _no_store_api_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 def _run_cmd(cmd: List[str], timeout: float = 3.0) -> Dict[str, Any]:
@@ -308,6 +318,79 @@ async def _public_ip_info() -> Dict[str, Any]:
 @app.get("/api/health")
 def health():
     return {"ok": True, "name": "FR ISP Test", "version": "1.0.0"}
+
+
+@app.get("/api/public-ip")
+async def api_public_ip():
+    """On-demand public IP / ISP lookup (used only when the user starts a test)."""
+    return await _public_ip_info()
+
+
+# ---------------------------------------------------------------------------
+# Self-hosted speed test endpoints (used by frontend when mode=self-hosted/auto)
+# ---------------------------------------------------------------------------
+_ST_BLOCK = os.urandom(65536)
+
+
+@app.get("/api/st/ping")
+def api_st_ping():
+    return StreamingResponse(
+        iter([b"ok"]),
+        media_type="text/plain",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+@app.get("/api/st/info")
+def api_st_info():
+    info: Dict[str, Any] = {
+        "ok": True,
+        "provider": "FR ISP Test backend",
+        "server": "FastAPI (self-hosted)",
+        "region": os.environ.get("FR_ST_REGION", "Self-hosted / local"),
+    }
+    env_map = (
+        ("colo", "FR_ST_COLO"),
+        ("city", "FR_ST_CITY"),
+        ("loc", "FR_ST_COUNTRY"),
+        ("country", "FR_ST_COUNTRY"),
+        ("ip", "FR_ST_IP"),
+    )
+    for key, env_name in env_map:
+        value = os.environ.get(env_name)
+        if value:
+            info[key] = value
+    return info
+
+
+@app.get("/api/st/download")
+def api_st_download(bytes: int = Query(1_000_000, ge=1024, le=50_000_000)):
+    """Streams the requested number of bytes (capped at 50 MB) with no caching."""
+    total = max(1024, min(int(bytes), 50_000_000))
+
+    def generate():
+        remaining = total
+        while remaining > 0:
+            take = min(remaining, len(_ST_BLOCK))
+            yield _ST_BLOCK[:take]
+            remaining -= take
+
+    headers = {
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
+        "Content-Length": str(total),
+    }
+    return StreamingResponse(generate(), media_type="application/octet-stream", headers=headers)
+
+
+@app.post("/api/st/upload")
+async def api_st_upload(request: Request):
+    """Accepts and discards upload bytes (supports raw binary and multipart/form-data)."""
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk or b"")
+    return {"ok": True, "received_bytes": received}
 
 
 @app.get("/api/gateway")
@@ -614,7 +697,7 @@ async def api_dynamic_setup():
     }
 
 
-# Serve frontend
+# Serve frontend (static CSS/JS/assets + index.html)
 if os.path.isdir(FRONTEND_DIR):
     app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND_DIR, "assets")), name="assets")
 
@@ -625,3 +708,9 @@ def index():
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return {"ok": False, "error": "frontend not found"}
+
+
+if os.path.isdir(FRONTEND_DIR):
+    # Registered last so every /api/* route keeps priority. Serves styles.css,
+    # app.js, speedtest-engine.js, diagnostics.js, brand.js, etc.
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
